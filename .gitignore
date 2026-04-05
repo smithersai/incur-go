@@ -4,3 +4,7 @@ node_modules
 clac.generated.ts
 tasks
 *.tsbuildinfo
+smithers.db
+smithers.db-shm
+smithers.db-wal
+.smithers/workflows/run-*.log
