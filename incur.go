@@ -110,10 +110,9 @@ type builtinFlags struct {
 // New creates a CLI.
 func New(name string, opts ...Option) *Cli {
 	cli := &Cli{
-		name:         name,
-		commands:     map[string]*CommandEntry{},
-		defaultFmt:   FormatTOON,
-		outputPolicy: OutputPolicyAgentOnly,
+		name:       name,
+		commands:   map[string]*CommandEntry{},
+		defaultFmt: FormatTOON,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -410,10 +409,13 @@ func (c *Cli) ServeWithOptions(argv []string, opts ServeOptions) error {
 			return nil
 		}
 		_, _ = fmt.Fprintln(stdout, FormatRoot(displayName, RootHelpOptions{
+			Aliases:     c.aliases,
+			ConfigFlag:  c.config.Flag,
 			Description: c.description,
 			Version:     c.version,
 			Commands:    collectHelpCommands(c.commands),
-			Root:        c.rootDef,
+			Root:        true,
+			RootCommand: c.rootDef,
 		}))
 		return nil
 	}
@@ -445,28 +447,38 @@ func (c *Cli) ServeWithOptions(argv []string, opts ServeOptions) error {
 	if err != nil {
 		return err
 	}
-	return c.writeResult(stdout, result, flags)
+	return c.writeResult(stdout, result, flags, human, resolved.outputPolicy)
 }
 
 type resolvedCommand struct {
-	entry       *CommandEntry
-	path        []string
-	rest        []string
-	middlewares []MiddlewareFunc
+	entry        *CommandEntry
+	path         []string
+	rest         []string
+	middlewares  []MiddlewareFunc
+	outputPolicy OutputPolicy
 }
 
 func (c *Cli) resolve(argv []string) resolvedCommand {
 	middlewares := append([]MiddlewareFunc{}, c.middlewares...)
+	policy := c.outputPolicy
+	if policy == "" {
+		policy = OutputPolicyAll
+	}
 	if len(argv) == 0 {
 		if c.rootDef != nil {
+			entryPolicy := c.rootDef.OutputPolicy
+			if entryPolicy == "" {
+				entryPolicy = policy
+			}
 			return resolvedCommand{
-				entry:       &CommandEntry{Name: c.name, Def: c.rootDef, Description: c.rootDef.Description},
-				path:        nil,
-				rest:        nil,
-				middlewares: middlewares,
+				entry:        &CommandEntry{Name: c.name, Def: c.rootDef, Description: c.rootDef.Description},
+				path:         nil,
+				rest:         nil,
+				middlewares:  middlewares,
+				outputPolicy: entryPolicy,
 			}
 		}
-		return resolvedCommand{middlewares: middlewares}
+		return resolvedCommand{middlewares: middlewares, outputPolicy: policy}
 	}
 
 	current := c
@@ -478,40 +490,62 @@ func (c *Cli) resolve(argv []string) resolvedCommand {
 		entry := current.lookup(token)
 		if entry == nil {
 			if current.rootDef != nil {
+				entryPolicy := current.rootDef.OutputPolicy
+				if entryPolicy == "" {
+					entryPolicy = policy
+				}
 				return resolvedCommand{
-					entry:       &CommandEntry{Name: current.name, Def: current.rootDef, Description: current.rootDef.Description},
-					path:        path,
-					rest:        argv[i:],
-					middlewares: middlewares,
+					entry:        &CommandEntry{Name: current.name, Def: current.rootDef, Description: current.rootDef.Description},
+					path:         path,
+					rest:         argv[i:],
+					middlewares:  middlewares,
+					outputPolicy: entryPolicy,
 				}
 			}
-			return resolvedCommand{path: path, rest: argv[i:], middlewares: middlewares}
+			return resolvedCommand{path: path, rest: argv[i:], middlewares: middlewares, outputPolicy: policy}
 		}
 		path = append(path, entry.Name)
 		if entry.Group != nil {
 			current = entry.Group
 			middlewares = append(middlewares, current.middlewares...)
+			if current.outputPolicy != "" {
+				policy = current.outputPolicy
+			}
 			if i == len(argv)-1 && current.rootDef != nil {
+				entryPolicy := current.rootDef.OutputPolicy
+				if entryPolicy == "" {
+					entryPolicy = policy
+				}
 				return resolvedCommand{
-					entry:       &CommandEntry{Name: current.name, Def: current.rootDef, Description: current.rootDef.Description},
-					path:        path,
-					middlewares: middlewares,
+					entry:        &CommandEntry{Name: current.name, Def: current.rootDef, Description: current.rootDef.Description},
+					path:         path,
+					middlewares:  middlewares,
+					outputPolicy: entryPolicy,
 				}
 			}
 			continue
 		}
-		return resolvedCommand{entry: entry, path: path, rest: argv[i+1:], middlewares: middlewares}
+		entryPolicy := entry.Def.OutputPolicy
+		if entryPolicy == "" {
+			entryPolicy = policy
+		}
+		return resolvedCommand{entry: entry, path: path, rest: argv[i+1:], middlewares: middlewares, outputPolicy: entryPolicy}
 	}
 
 	if current.rootDef != nil {
+		entryPolicy := current.rootDef.OutputPolicy
+		if entryPolicy == "" {
+			entryPolicy = policy
+		}
 		return resolvedCommand{
-			entry:       &CommandEntry{Name: current.name, Def: current.rootDef, Description: current.rootDef.Description},
-			path:        path,
-			rest:        argv[len(path):],
-			middlewares: middlewares,
+			entry:        &CommandEntry{Name: current.name, Def: current.rootDef, Description: current.rootDef.Description},
+			path:         path,
+			rest:         argv[len(path):],
+			middlewares:  middlewares,
+			outputPolicy: entryPolicy,
 		}
 	}
-	return resolvedCommand{path: path, rest: argv[len(path):], middlewares: middlewares}
+	return resolvedCommand{path: path, rest: argv[len(path):], middlewares: middlewares, outputPolicy: policy}
 }
 
 func (c *Cli) lookup(name string) *CommandEntry {
@@ -671,12 +705,19 @@ func (c *Cli) writeCommandNotFound(stdout io.Writer, flags builtinFlags, display
 	}), flags.format, flags.formatExplicit)
 }
 
-func (c *Cli) writeResult(stdout io.Writer, result *Result, flags builtinFlags) error {
+func (c *Cli) writeResult(stdout io.Writer, result *Result, flags builtinFlags, human bool, policy OutputPolicy) error {
 	if result == nil {
 		return nil
 	}
+	renderData := true
+	if result.OK && !flags.fullOutput && !flags.formatExplicit && human && policy == OutputPolicyAgentOnly {
+		renderData = false
+	}
 	if result.Stream != nil {
 		for item := range result.Stream {
+			if !renderData {
+				continue
+			}
 			text, err := FormatValue(item, flags.format)
 			if err != nil {
 				return err
@@ -687,6 +728,9 @@ func (c *Cli) writeResult(stdout io.Writer, result *Result, flags builtinFlags) 
 	}
 
 	value := resultEnvelope(result, flags.fullOutput || !result.OK)
+	if result.OK && !renderData {
+		value = nil
+	}
 	if flags.filter != "" && value != nil {
 		paths, err := ParseFilter(flags.filter)
 		if err != nil {
@@ -694,9 +738,13 @@ func (c *Cli) writeResult(stdout io.Writer, result *Result, flags builtinFlags) 
 		}
 		value = ApplyFilter(value, paths)
 	}
-	text, err := FormatValue(value, flags.format)
-	if err != nil {
-		return err
+	text := ""
+	if value != nil {
+		var err error
+		text, err = FormatValue(value, flags.format)
+		if err != nil {
+			return err
+		}
 	}
 	if flags.tokenCount {
 		_, _ = fmt.Fprintln(stdout, EstimateTokenCount(text))
@@ -1067,6 +1115,26 @@ func addBuiltinCompletions(candidates *[]Candidate, words []string, index int) {
 			{Value: "mcp", Description: "Register as MCP server", NoSpace: true},
 			{Value: "skills", Description: "Sync skill files to agents", NoSpace: true},
 		} {
+			if strings.HasPrefix(candidate.Value, current) && !hasCandidate(*candidates, candidate.Value) {
+				*candidates = append(*candidates, candidate)
+			}
+		}
+		return
+	}
+	if len(nonFlags) == 2 {
+		parent := nonFlags[1]
+		var values []Candidate
+		switch parent {
+		case "skills", "skill":
+			values = []Candidate{
+				{Value: "add", Description: "Sync skill files to agents"},
+				{Value: "list", Description: "List skills"},
+				{Value: "ls", Description: "List skills"},
+			}
+		case "mcp":
+			values = []Candidate{{Value: "add", Description: "Register as MCP server"}}
+		}
+		for _, candidate := range values {
 			if strings.HasPrefix(candidate.Value, current) && !hasCandidate(*candidates, candidate.Value) {
 				*candidates = append(*candidates, candidate)
 			}

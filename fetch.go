@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,8 @@ type FetchInput struct {
 	Body string
 	// Query is query string data.
 	Query map[string]string
+
+	bodySet bool
 }
 
 // FetchOutput is a parsed HTTP response.
@@ -39,57 +42,75 @@ type FetchOutput struct {
 }
 
 // ParseArgv parses curl-style fetch argv.
-func ParseArgv(argv []string) *FetchInput {
-	input := &FetchInput{Method: http.MethodGet, Headers: map[string]string{}, Query: map[string]string{}}
+func ParseArgv(argv []string) (*FetchInput, error) {
+	input := &FetchInput{Headers: map[string]string{}, Query: map[string]string{}}
+	segments := []string{}
 	for i := 0; i < len(argv); i++ {
 		token := argv[i]
 		switch token {
 		case "--method", "-X":
-			if i+1 < len(argv) {
-				input.Method = strings.ToUpper(argv[i+1])
-				i++
+			if i+1 >= len(argv) {
+				return nil, fmt.Errorf("missing value for %s", token)
 			}
+			input.Method = strings.ToUpper(argv[i+1])
+			i++
 		case "--header", "-H":
-			if i+1 < len(argv) {
-				key, value, ok := strings.Cut(argv[i+1], ":")
-				if ok {
-					input.Headers[strings.TrimSpace(key)] = strings.TrimSpace(value)
-				}
-				i++
+			if i+1 >= len(argv) {
+				return nil, fmt.Errorf("missing value for %s", token)
 			}
+			key, value, ok := strings.Cut(argv[i+1], ":")
+			if ok {
+				input.Headers[strings.TrimSpace(key)] = strings.TrimSpace(value)
+			}
+			i++
 		case "--body", "--data", "-d":
-			if i+1 < len(argv) {
-				input.Body = argv[i+1]
-				if input.Method == http.MethodGet {
-					input.Method = http.MethodPost
-				}
-				i++
+			if i+1 >= len(argv) {
+				return nil, fmt.Errorf("missing value for %s", token)
 			}
+			input.Body = argv[i+1]
+			input.bodySet = true
+			i++
 		case "--query":
-			if i+1 < len(argv) {
-				key, value, ok := strings.Cut(argv[i+1], "=")
-				if ok {
-					input.Query[key] = value
-				}
-				i++
+			if i+1 >= len(argv) {
+				return nil, fmt.Errorf("missing value for %s", token)
 			}
+			key, value, ok := strings.Cut(argv[i+1], "=")
+			if ok {
+				input.Query[key] = value
+			}
+			i++
 		default:
 			if strings.HasPrefix(token, "--") {
-				key := strings.TrimPrefix(token, "--")
-				if i+1 < len(argv) {
-					input.Query[key] = argv[i+1]
-					i++
+				raw := strings.TrimPrefix(token, "--")
+				if key, value, ok := strings.Cut(raw, "="); ok {
+					input.Query[key] = value
+					continue
 				}
+				if i+1 >= len(argv) {
+					return nil, fmt.Errorf("missing value for %s", token)
+				}
+				input.Query[raw] = argv[i+1]
+				i++
 				continue
 			}
-			if input.Path == "" {
-				input.Path = token
-			} else {
-				input.Path = strings.TrimRight(input.Path, "/") + "/" + strings.TrimLeft(token, "/")
+			if strings.HasPrefix(token, "-") && len(token) == 2 {
+				continue
 			}
+			segments = append(segments, token)
 		}
 	}
-	return input
+	if len(segments) == 0 {
+		input.Path = "/"
+	} else {
+		input.Path = "/" + strings.Join(segments, "/")
+	}
+	if input.Method == "" {
+		input.Method = http.MethodGet
+		if input.bodySet {
+			input.Method = http.MethodPost
+		}
+	}
+	return input, nil
 }
 
 // BuildRequest builds an http.Request from FetchInput.
@@ -124,7 +145,7 @@ func BuildRequest(input *FetchInput) (*http.Request, error) {
 	for key, value := range input.Headers {
 		req.Header.Set(key, value)
 	}
-	if input.Body != "" && req.Header.Get("Content-Type") == "" {
+	if input.bodySet && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	return req, nil

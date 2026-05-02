@@ -1,4 +1,4 @@
-module github.com/wevm/incur-go
+module github.com/smithersai/incur
 
 go 1.25.0
 

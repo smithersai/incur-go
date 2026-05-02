@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	helpers "github.com/wevm/incur-go/internal"
+	helpers "github.com/smithersai/incur/internal"
 )
 
 // Shell is a supported shell name.
@@ -178,7 +178,7 @@ func completeOptions(def *CommandDef, current string) []Candidate {
 		field := propertySchema(def.OptionsSchema, key)
 		flag := "--" + helpers.ToKebab(key)
 		if strings.HasPrefix(flag, current) {
-			out = append(out, Candidate{Value: flag, Description: fieldDescription(field)})
+			out = append(out, Candidate{Value: flag, Description: completionDescription(field)})
 		}
 	}
 	for name, short := range def.Alias {
@@ -186,11 +186,18 @@ func completeOptions(def *CommandDef, current string) []Candidate {
 		if strings.HasPrefix(flag, current) {
 			out = append(out, Candidate{
 				Value:       flag,
-				Description: fieldDescription(propertySchema(def.OptionsSchema, name)),
+				Description: completionDescription(propertySchema(def.OptionsSchema, name)),
 			})
 		}
 	}
 	return out
+}
+
+func completionDescription(schema *JSONSchema) string {
+	if schema == nil {
+		return ""
+	}
+	return schema.Description
 }
 
 func resolveOptionName(token string, def *CommandDef) string {
@@ -256,22 +263,45 @@ func shellArgsSchema() *JSONSchema {
 
 func bashRegister(name string) string {
 	id := safeShellID(name)
-	return fmt.Sprintf(`_%s_complete() {
-  local IFS=$'\v'
-  COMPREPLY=($(COMPLETE=bash _COMPLETE_INDEX="$COMP_CWORD" %s -- "${COMP_WORDS[@]}"))
+	return fmt.Sprintf(`_incur_complete_%s() {
+  local IFS=$'\013'
+  local _COMPLETE_INDEX=${COMP_CWORD}
+  local _completions
+  _completions=($(
+    export COMPLETE="bash"
+    export _COMPLETE_INDEX="$_COMPLETE_INDEX"
+    "%s" -- "${COMP_WORDS[@]}"
+  ))
+  if [[ $? != 0 ]]; then
+    unset COMPREPLY
+    return
+  fi
+  local _nospace=false
+  COMPREPLY=()
+  for _c in "${_completions[@]}"; do
+    if [[ "$_c" == *$'\001' ]]; then
+      _nospace=true
+      COMPREPLY+=("${_c%%$'\001'}")
+    else
+      COMPREPLY+=("$_c")
+    fi
+  done
+  if [[ $_nospace == true ]]; then
+    compopt -o nospace
+  fi
 }
-complete -o default -o bashdefault -o nosort -F _%s_complete %s`, id, name, id, name)
+complete -o default -o bashdefault -o nosort -F _incur_complete_%s %s`, id, name, id, name)
 }
 
 func zshRegister(name string) string {
 	id := safeShellID(name)
 	return fmt.Sprintf(`#compdef %s
-_%s_complete() {
+_incur_complete_%s() {
   local -a completions
   completions=("${(@f)$(COMPLETE=zsh _COMPLETE_INDEX="$CURRENT" %s -- "${words[@]}")}")
   _describe 'values' completions
 }
-compdef _%s_complete %s`, name, id, name, id, name)
+compdef _incur_complete_%s %s`, name, id, name, id, name)
 }
 
 func fishRegister(name string) string {
@@ -281,12 +311,12 @@ func fishRegister(name string) string {
 func nushellRegister(name string) string {
 	id := safeShellID(name)
 	return fmt.Sprintf(`# External completer for %s
-let _%s_complete = {|spans|
+let _incur_complete_%s = {|spans|
   COMPLETE=nushell %s -- ...$spans | from json
 }`, name, id, name)
 }
 
 func safeShellID(name string) string {
 	replacer := strings.NewReplacer("-", "_", ".", "_", "/", "_", " ", "_")
-	return "incur_" + replacer.Replace(name)
+	return replacer.Replace(name)
 }

@@ -4,7 +4,7 @@ import (
 	"os"
 	"strings"
 
-	incur "github.com/wevm/incur-go"
+	incur "github.com/smithersai/incur"
 )
 
 func main() {

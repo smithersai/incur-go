@@ -2,7 +2,7 @@
 
 ## Overview
 
-Migrate **incur** — a TypeScript CLI framework for building agent-friendly CLIs — to idiomatic Go. The Go port lives in a new top-level `go/` directory alongside the existing TypeScript source. The Go module is `github.com/wevm/incur-go`.
+Migrate **incur** — a TypeScript CLI framework for building agent-friendly CLIs — to idiomatic Go. The Go module is `github.com/smithersai/incur`.
 
 ## What incur Does
 

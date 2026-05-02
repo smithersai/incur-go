@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/wevm/incur-go/codegen"
+	"github.com/smithersai/incur/codegen"
 )
 
 func main() {

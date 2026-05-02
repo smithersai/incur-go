@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/wevm/incur-go"
+	"github.com/smithersai/incur"
 	"gopkg.in/yaml.v3"
 )
 
@@ -87,7 +87,7 @@ func GenerateSource(config *Config) ([]byte, error) {
 	}
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "package %s\n\n", pkg)
-	fmt.Fprintf(&b, "import incur \"github.com/wevm/incur-go\"\n\n")
+	fmt.Fprintf(&b, "import incur \"github.com/smithersai/incur\"\n\n")
 
 	for _, cmd := range config.Commands {
 		base := exportedName(cmd.Name)

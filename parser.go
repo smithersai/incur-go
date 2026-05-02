@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	helpers "github.com/wevm/incur-go/internal"
+	helpers "github.com/smithersai/incur/internal"
 )
 
 // JSONSchema represents a JSON Schema object used for parsing and validation.

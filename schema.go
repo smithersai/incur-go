@@ -196,6 +196,9 @@ func enumValues(schema *JSONSchema) []string {
 	for _, value := range schema.Enum {
 		out = append(out, fmt.Sprint(value))
 	}
+	if schema.Const != nil {
+		out = append(out, fmt.Sprint(schema.Const))
+	}
 	for _, branch := range schema.AnyOf {
 		out = append(out, enumValues(branch)...)
 	}

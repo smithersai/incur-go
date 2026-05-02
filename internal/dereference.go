@@ -2,6 +2,7 @@ package internal
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -86,6 +87,12 @@ func resolvePointer(root any, pointer string) (any, error) {
 				return nil, fmt.Errorf("cannot resolve $ref %q: %q not found", pointer, part)
 			}
 			current = value
+		case []any:
+			index, err := strconv.Atoi(part)
+			if err != nil || index < 0 || index >= len(node) {
+				return nil, fmt.Errorf("cannot resolve $ref %q: array index %q not found", pointer, part)
+			}
+			current = node[index]
 		default:
 			return nil, fmt.Errorf("cannot resolve $ref %q: path segment %q not found", pointer, part)
 		}
