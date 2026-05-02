@@ -34,6 +34,45 @@ func TestParse_Success(t *testing.T) {
 			wantOptions: map[string]any{},
 		},
 		{
+			name: "positional args do not reorder by required keys",
+			argv: []string{"A", "B"},
+			opts: ParseOptions{
+				Args: &JSONSchema{
+					Type: "object",
+					Properties: map[string]*JSONSchema{
+						"first":  {Type: "string"},
+						"second": {Type: "string"},
+					},
+					Required: []string{"second"},
+				},
+			},
+			wantArgs: map[string]any{
+				"first":  "A",
+				"second": "B",
+			},
+			wantOptions: map[string]any{},
+		},
+		{
+			name: "positional args follow x-order over required list order",
+			argv: []string{"A", "B"},
+			opts: ParseOptions{
+				Args: &JSONSchema{
+					Type: "object",
+					Properties: map[string]*JSONSchema{
+						"first":  {Type: "string"},
+						"second": {Type: "string"},
+					},
+					XOrder:   []string{"first", "second"},
+					Required: []string{"second", "first"},
+				},
+			},
+			wantArgs: map[string]any{
+				"first":  "A",
+				"second": "B",
+			},
+			wantOptions: map[string]any{},
+		},
+		{
 			name: "long flags with equals and separated values",
 			argv: []string{"--state=closed", "--limit", "10"},
 			opts: ParseOptions{
@@ -169,6 +208,38 @@ func TestParse_Success(t *testing.T) {
 				"limit": 5,
 			},
 		},
+		{
+			name: "empty string numeric option coerces to zero",
+			argv: []string{"--limit="},
+			opts: ParseOptions{
+				Options: &JSONSchema{
+					Type: "object",
+					Properties: map[string]*JSONSchema{
+						"limit": {Type: "number"},
+					},
+				},
+			},
+			wantArgs: map[string]any{},
+			wantOptions: map[string]any{
+				"limit": 0,
+			},
+		},
+		{
+			name: "empty string integer option coerces to zero",
+			argv: []string{"--retries="},
+			opts: ParseOptions{
+				Options: &JSONSchema{
+					Type: "object",
+					Properties: map[string]*JSONSchema{
+						"retries": {Type: "integer"},
+					},
+				},
+			},
+			wantArgs: map[string]any{},
+			wantOptions: map[string]any{
+				"retries": 0,
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -290,15 +361,17 @@ func TestParseEnv(t *testing.T) {
 		Type: "object",
 		Properties: map[string]*JSONSchema{
 			"PORT":  {Type: "number"},
+			"TRIES": {Type: "integer"},
 			"DEBUG": {Type: "boolean"},
 			"NAME":  {Type: "string"},
 		},
-		Required: []string{"PORT", "DEBUG", "NAME"},
+		Required: []string{"PORT", "TRIES", "DEBUG", "NAME"},
 	}
 
 	t.Run("coerces env values", func(t *testing.T) {
 		got, err := ParseEnv(schema, map[string]string{
 			"PORT":  "8080",
+			"TRIES": "3",
 			"DEBUG": "1",
 			"NAME":  "incur",
 		})
@@ -308,6 +381,29 @@ func TestParseEnv(t *testing.T) {
 
 		want := map[string]any{
 			"PORT":  8080,
+			"TRIES": 3,
+			"DEBUG": true,
+			"NAME":  "incur",
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("ParseEnv() = %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("coerces empty numeric env values to zero", func(t *testing.T) {
+		got, err := ParseEnv(schema, map[string]string{
+			"PORT":  "",
+			"TRIES": "",
+			"DEBUG": "1",
+			"NAME":  "incur",
+		})
+		if err != nil {
+			t.Fatalf("ParseEnv() error = %v", err)
+		}
+
+		want := map[string]any{
+			"PORT":  0,
+			"TRIES": 0,
 			"DEBUG": true,
 			"NAME":  "incur",
 		}
@@ -319,6 +415,7 @@ func TestParseEnv(t *testing.T) {
 	t.Run("returns ValidationError for invalid env values", func(t *testing.T) {
 		_, err := ParseEnv(schema, map[string]string{
 			"PORT":  "not-a-number",
+			"TRIES": "3",
 			"DEBUG": "1",
 			"NAME":  "incur",
 		})

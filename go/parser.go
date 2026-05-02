@@ -14,6 +14,10 @@ import (
 
 // JSONSchema represents a JSON Schema object used for parsing and validation.
 type JSONSchema struct {
+	// Schema is the JSON Schema dialect URI.
+	Schema string `json:"$schema,omitempty"`
+	// Title is an optional human-readable schema title.
+	Title string `json:"title,omitempty"`
 	// Type is the JSON Schema type ("string", "number", "boolean", "array", "object"), or an array of types.
 	Type any `json:"type,omitempty"`
 	// Properties maps object property names to child schemas.
@@ -40,6 +44,8 @@ type JSONSchema struct {
 	Format string `json:"format,omitempty"`
 	// Deprecated marks a schema as deprecated.
 	Deprecated bool `json:"deprecated,omitempty"`
+	// AdditionalProperties controls object keys outside Properties.
+	AdditionalProperties any `json:"additionalProperties,omitempty"`
 	// XCount marks a numeric option as a count flag.
 	XCount bool `json:"x-count,omitempty"`
 	// XOrder is an optional custom field order used for positional argument assignment.
@@ -197,7 +203,7 @@ func Parse(argv []string, opts ParseOptions) (ParseResult, error) {
 
 	rawArgs := map[string]any{}
 	if opts.Args != nil {
-		keys := orderedPropertyKeys(opts.Args)
+		keys := positionalArgKeys(opts.Args)
 		for j, key := range keys {
 			if j >= len(positionals) {
 				break
@@ -348,7 +354,7 @@ func normalizeOptionDefaults(defaults any, schema *JSONSchema, names optionNames
 				Message: fmt.Sprintf("Unknown config option: %s", rawName),
 			})
 		}
-		normalized[name] = value
+		normalized[name] = coerceToSchema(value, propertySchema(schema, name), coerceModeArgv)
 	}
 	return normalized, nil
 }
@@ -535,6 +541,9 @@ func coerceInt(value any) (int, bool) {
 			return int(v), true
 		}
 	case string:
+		if strings.TrimSpace(v) == "" {
+			return 0, true
+		}
 		n, err := strconv.Atoi(v)
 		if err == nil {
 			return n, true
@@ -548,6 +557,9 @@ func coerceNumber(value any) (any, bool) {
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
 		return value, true
 	case string:
+		if strings.TrimSpace(v) == "" {
+			return 0, true
+		}
 		if n, err := strconv.Atoi(v); err == nil {
 			return n, true
 		}
@@ -720,7 +732,7 @@ func propertySchema(schema *JSONSchema, name string) *JSONSchema {
 	return schema.Properties[name]
 }
 
-func orderedPropertyKeys(schema *JSONSchema) []string {
+func positionalArgKeys(schema *JSONSchema) []string {
 	if schema == nil || len(schema.Properties) == 0 {
 		return nil
 	}
@@ -739,7 +751,7 @@ func orderedPropertyKeys(schema *JSONSchema) []string {
 		seen[name] = struct{}{}
 	}
 
-	if len(schema.XOrder) == 0 {
+	if len(out) == 0 && len(schema.Required) == len(schema.Properties) {
 		for _, name := range schema.Required {
 			if _, ok := schema.Properties[name]; !ok {
 				continue
@@ -750,6 +762,37 @@ func orderedPropertyKeys(schema *JSONSchema) []string {
 			out = append(out, name)
 			seen[name] = struct{}{}
 		}
+	}
+
+	remaining := []string{}
+	for name := range schema.Properties {
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		remaining = append(remaining, name)
+	}
+	sort.Strings(remaining)
+	out = append(out, remaining...)
+	return out
+}
+
+func orderedPropertyKeys(schema *JSONSchema) []string {
+	if schema == nil || len(schema.Properties) == 0 {
+		return nil
+	}
+
+	out := []string{}
+	seen := map[string]struct{}{}
+
+	for _, name := range schema.XOrder {
+		if _, ok := schema.Properties[name]; !ok {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		out = append(out, name)
+		seen[name] = struct{}{}
 	}
 
 	remaining := []string{}
