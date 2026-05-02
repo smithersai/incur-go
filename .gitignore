@@ -1,9 +1,7 @@
 coverage
-dist
-node_modules
-clac.generated.ts
-tasks
-*.tsbuildinfo
+/incur
+*.test
+*.out
 smithers.db
 smithers.db-shm
 smithers.db-wal
