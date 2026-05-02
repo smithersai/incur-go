@@ -4,37 +4,42 @@ on:
   workflow_dispatch:
 
 jobs:
-  checks:
-    name: Checks
+  build:
+    name: Build
     runs-on: ubuntu-latest
-
     steps:
       - name: Clone repository
         uses: actions/checkout@v4
 
-      - name: Install dependencies
-        uses: ./.github/actions/install-dependencies
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
 
-      - name: Check code
-        run: pnpm check
+      - name: Build
+        run: go build ./...
 
-      - name: Check types
-        run: pnpm check:types
+      - name: Vet
+        run: go vet ./...
 
   test:
-    name: Test Runtime
+    name: Test
     runs-on: ubuntu-latest
     steps:
       - name: Clone repository
         uses: actions/checkout@v4
 
-      - name: Install dependencies
-        uses: ./.github/actions/install-dependencies
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
 
-      - name: Run tests
-        run: pnpm run test --bail=1 --coverage
-        env:
-          CI: true
+      - name: Test
+        run: go test -race -coverprofile=coverage.out -covermode=atomic ./...
 
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v4
+        with:
+          files: coverage.out
