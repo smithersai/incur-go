@@ -108,7 +108,15 @@ func TestCliServe_BuiltInFlagsAndNestedCommands(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := cli.ServeWithOptions([]string{"repo", "status", "--schema"}, ServeOptions{Stdout: &out}); err != nil {
+	if err := cli.ServeWithOptions([]string{"--help", "--version"}, ServeOptions{Stdout: &out}); err != nil {
+		t.Fatalf("help/version error = %v", err)
+	}
+	if !strings.Contains(out.String(), "Usage: app <command>") || strings.TrimSpace(out.String()) == "2.0.0" {
+		t.Fatalf("help/version output = %q", out.String())
+	}
+
+	out.Reset()
+	if err := cli.ServeWithOptions([]string{"repo", "status", "--schema", "--format", "json"}, ServeOptions{Stdout: &out}); err != nil {
 		t.Fatalf("schema error = %v", err)
 	}
 	if !strings.Contains(out.String(), `"options"`) || !strings.Contains(out.String(), `"output"`) {

@@ -102,6 +102,42 @@ func TestFormatValue_JSON(t *testing.T) {
 	}
 }
 
+func TestFormatValue_JSONParsesObjectAndArrayStrings(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{
+			name:  "object",
+			value: `{"url":"https://example.com/","title":""}`,
+			want:  "{\n  \"title\": \"\",\n  \"url\": \"https://example.com/\"\n}",
+		},
+		{
+			name:  "array",
+			value: `[{"id":1},{"id":2}]`,
+			want:  "[\n  {\n    \"id\": 1\n  },\n  {\n    \"id\": 2\n  }\n]",
+		},
+		{
+			name:  "invalid json stays string",
+			value: `{"url":`,
+			want:  "\"{\\\"url\\\":\"",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := FormatValue(tt.value, FormatJSON)
+			if err != nil {
+				t.Fatalf("FormatValue() error = %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("FormatValue() =\n%s\nwant:\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestFormatValue_YAML(t *testing.T) {
 	value := struct {
 		Message string `json:"message"`
@@ -208,6 +244,45 @@ func TestFormatValue_MarkdownNestedObject(t *testing.T) {
 	}
 }
 
+func TestFormatValue_MarkdownMixedTopLevelWithHeadings(t *testing.T) {
+	value := map[string]any{
+		"items": []map[string]any{{"name": "a"}},
+		"total": 2,
+	}
+
+	got, err := FormatValue(value, FormatMarkdown)
+	if err != nil {
+		t.Fatalf("FormatValue() error = %v", err)
+	}
+
+	want := "## items\n\n| name |\n|------|\n| a    |\n\n## total\n\n2"
+	if got != want {
+		t.Fatalf("FormatValue() =\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestFormatValue_MarkdownDeeplyNestedBranches(t *testing.T) {
+	value := map[string]any{
+		"database": map[string]any{
+			"primary": map[string]any{"host": "db1.internal", "pool": 10, "port": 5432},
+		},
+		"server": map[string]any{
+			"http": map[string]any{"host": "0.0.0.0", "port": 3000},
+			"tls":  map[string]any{"cert": "/etc/ssl/cert.pem", "enabled": true},
+		},
+	}
+
+	got, err := FormatValue(value, FormatMarkdown)
+	if err != nil {
+		t.Fatalf("FormatValue() error = %v", err)
+	}
+
+	want := "## database.primary\n\n| Key  | Value        |\n|------|--------------|\n| host | db1.internal |\n| pool | 10           |\n| port | 5432         |\n\n## server.http\n\n| Key  | Value   |\n|------|---------|\n| host | 0.0.0.0 |\n| port | 3000    |\n\n## server.tls\n\n| Key     | Value             |\n|---------|-------------------|\n| cert    | /etc/ssl/cert.pem |\n| enabled | true              |"
+	if got != want {
+		t.Fatalf("FormatValue() =\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestFormatValue_MarkdownTopLevelArrayOfScalars(t *testing.T) {
 	got, err := FormatValue([]string{"x", "y", "z"}, FormatMarkdown)
 	if err != nil {
@@ -266,5 +341,21 @@ func TestFormatValue_JSONLSingleValue(t *testing.T) {
 
 	if got != `{"message":"hello"}` {
 		t.Fatalf("FormatValue() = %q, want %q", got, `{"message":"hello"}`)
+	}
+
+	got, err = FormatValue(42, FormatJSONL)
+	if err != nil {
+		t.Fatalf("FormatValue(scalar) error = %v", err)
+	}
+	if got != `42` {
+		t.Fatalf("FormatValue(scalar) = %q, want 42", got)
+	}
+
+	got, err = FormatValue("hi", FormatJSONL)
+	if err != nil {
+		t.Fatalf("FormatValue(string) error = %v", err)
+	}
+	if got != `"hi"` {
+		t.Fatalf("FormatValue(string) = %q, want %q", got, `"hi"`)
 	}
 }

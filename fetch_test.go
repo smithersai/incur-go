@@ -400,6 +400,197 @@ func TestFetchUtilitiesAndHandler(t *testing.T) {
 	}
 }
 
+func TestFetchCommandGatewayParity(t *testing.T) {
+	app := testFetchApp()
+	cli := New("test", WithDescription("test"))
+	cli.Command("api", &CommandDef{
+		Description:  "Proxy to HTTP API",
+		FetchHandler: app.handler,
+	})
+	cli.Command("ping", &CommandDef{Handler: func(ctx *CommandContext) (any, error) {
+		return map[string]any{"pong": true}, nil
+	}})
+
+	t.Run("routes path query method body text and errors", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			argv    []string
+			want    []string
+			wantErr bool
+		}{
+			{name: "health", argv: []string{"api", "health"}, want: []string{"ok: true"}},
+			{name: "path", argv: []string{"api", "users"}, want: []string{"Alice", "limit: 10"}},
+			{name: "dynamic path", argv: []string{"api", "users", "42"}, want: []string{"id: 42", "name: Alice"}},
+			{name: "query", argv: []string{"api", "users", "--limit", "5"}, want: []string{"limit: 5"}},
+			{name: "post", argv: []string{"api", "users", "-X", "POST", "-d", `{"name":"Bob"}`}, want: []string{"created: true", "name: Bob"}},
+			{name: "implicit post", argv: []string{"api", "users", "--body", `{"name":"Eve"}`}, want: []string{"created: true", "name: Eve"}},
+			{name: "delete", argv: []string{"api", "users", "1", "--method", "DELETE"}, want: []string{"deleted: true", "id: 1"}},
+			{name: "text", argv: []string{"api", "text"}, want: []string{"hello world"}},
+			{name: "error", argv: []string{"api", "error"}, want: []string{"code: HTTP_404", "message: not found"}, wantErr: true},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var out strings.Builder
+				err := cli.ServeWithOptions(tc.argv, ServeOptions{Stdout: &out})
+				if tc.wantErr {
+					if err == nil {
+						t.Fatalf("ServeWithOptions(%v) error = nil", tc.argv)
+					}
+				} else if err != nil {
+					t.Fatalf("ServeWithOptions(%v) error = %v\n%s", tc.argv, err, out.String())
+				}
+				assertOutputContainsAll(t, out.String(), tc.want)
+			})
+		}
+	})
+
+	t.Run("json full output help llms and native coexist", func(t *testing.T) {
+		var out strings.Builder
+		if err := cli.ServeWithOptions([]string{"api", "health", "--format", "json"}, ServeOptions{Stdout: &out}); err != nil {
+			t.Fatalf("json error = %v", err)
+		}
+		got := map[string]any{}
+		if err := json.Unmarshal([]byte(out.String()), &got); err != nil {
+			t.Fatalf("json.Unmarshal() error = %v\n%s", err, out.String())
+		}
+		if got["ok"] != true {
+			t.Fatalf("json output = %#v", got)
+		}
+
+		out.Reset()
+		if err := cli.ServeWithOptions([]string{"api", "health", "--full-output", "--format", "json"}, ServeOptions{Stdout: &out}); err != nil {
+			t.Fatalf("full output error = %v", err)
+		}
+		got = map[string]any{}
+		if err := json.Unmarshal([]byte(out.String()), &got); err != nil {
+			t.Fatalf("json.Unmarshal(full) error = %v\n%s", err, out.String())
+		}
+		if got["ok"] != true || got["data"].(map[string]any)["ok"] != true || got["meta"].(map[string]any)["command"] != "api" {
+			t.Fatalf("full output = %#v", got)
+		}
+
+		out.Reset()
+		if err := cli.ServeWithOptions([]string{"api", "--help"}, ServeOptions{Stdout: &out}); err != nil {
+			t.Fatalf("help error = %v", err)
+		}
+		assertOutputContainsAll(t, out.String(), []string{"Proxy to HTTP API", "--method", "--header", "--body", "--data"})
+
+		out.Reset()
+		if err := cli.ServeWithOptions([]string{"--llms"}, ServeOptions{Stdout: &out}); err != nil {
+			t.Fatalf("llms error = %v", err)
+		}
+		assertOutputContainsAll(t, out.String(), []string{"api", "Proxy to HTTP API"})
+
+		out.Reset()
+		if err := cli.ServeWithOptions([]string{"ping"}, ServeOptions{Stdout: &out}); err != nil {
+			t.Fatalf("native error = %v", err)
+		}
+		assertOutputContainsAll(t, out.String(), []string{"pong: true"})
+	})
+
+	t.Run("streaming response formats incrementally and buffers", func(t *testing.T) {
+		var out strings.Builder
+		if err := cli.ServeWithOptions([]string{"api", "stream"}, ServeOptions{Stdout: &out}); err != nil {
+			t.Fatalf("stream error = %v", err)
+		}
+		assertOutputContainsAll(t, out.String(), []string{"progress: 1", "progress: 2"})
+
+		out.Reset()
+		if err := cli.ServeWithOptions([]string{"api", "stream", "--format", "json"}, ServeOptions{Stdout: &out}); err != nil {
+			t.Fatalf("stream json error = %v", err)
+		}
+		var chunks []map[string]any
+		if err := json.Unmarshal([]byte(out.String()), &chunks); err != nil {
+			t.Fatalf("json.Unmarshal(stream) error = %v\n%s", err, out.String())
+		}
+		if len(chunks) != 2 || chunks[0]["progress"] != float64(1) || chunks[1]["progress"] != float64(2) {
+			t.Fatalf("chunks = %#v", chunks)
+		}
+
+		out.Reset()
+		if err := cli.ServeWithOptions([]string{"api", "stream", "--format", "jsonl"}, ServeOptions{Stdout: &out}); err != nil {
+			t.Fatalf("stream jsonl error = %v", err)
+		}
+		assertOutputContainsAll(t, out.String(), []string{`"type":"chunk"`, `"type":"done"`})
+	})
+
+	t.Run("root level fetch and typo suggestion", func(t *testing.T) {
+		rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				writeFetchJSON(w, 200, map[string]any{"root": true})
+				return
+			}
+			app.handler.ServeHTTP(w, r)
+		})
+		root := New("api", WithRootCommand(&CommandDef{FetchHandler: rootHandler}))
+		root.Command("upgrade", &CommandDef{Handler: func(ctx *CommandContext) (any, error) {
+			return map[string]any{"upgraded": true}, nil
+		}})
+		var out strings.Builder
+		if err := root.ServeWithOptions([]string{"users"}, ServeOptions{Stdout: &out}); err != nil {
+			t.Fatalf("root fetch error = %v\n%s", err, out.String())
+		}
+		assertOutputContainsAll(t, out.String(), []string{"Alice", "limit: 10"})
+
+		out.Reset()
+		err := root.ServeWithOptions([]string{"upgra"}, ServeOptions{Stdout: &out})
+		if err == nil {
+			t.Fatal("root typo error = nil")
+		}
+		assertOutputContainsAll(t, out.String(), []string{"Did you mean 'upgrade'?"})
+
+		out.Reset()
+		if err := root.ServeWithOptions([]string{}, ServeOptions{Stdout: &out}); err != nil {
+			t.Fatalf("root fetch empty argv error = %v\n%s", err, out.String())
+		}
+		assertOutputContainsAll(t, out.String(), []string{"root: true"})
+	})
+
+	t.Run("middleware runs before fetch handler", func(t *testing.T) {
+		var order []string
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			order = append(order, "fetch")
+			writeFetchJSON(w, 200, map[string]any{"ok": true})
+		})
+		cli := New("test", WithMiddleware(func(ctx *Context, next func() error) error {
+			order = append(order, "middleware")
+			return next()
+		}))
+		cli.Command("api", &CommandDef{FetchHandler: handler})
+
+		var out strings.Builder
+		if err := cli.ServeWithOptions([]string{"api", "health"}, ServeOptions{Stdout: &out}); err != nil {
+			t.Fatalf("fetch middleware error = %v\n%s", err, out.String())
+		}
+		if !reflect.DeepEqual(order, []string{"middleware", "fetch"}) {
+			t.Fatalf("order = %#v", order)
+		}
+	})
+
+	t.Run("fetch base path prepends request path", func(t *testing.T) {
+		prefixed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/users" {
+				writeFetchJSON(w, 404, map[string]any{"message": r.URL.Path})
+				return
+			}
+			writeFetchJSON(w, 200, map[string]any{"ok": true, "limit": r.URL.Query().Get("limit")})
+		})
+		cli := New("test")
+		cli.Command("api", &CommandDef{FetchHandler: prefixed, FetchBasePath: "/api"})
+		var out strings.Builder
+		if err := cli.ServeWithOptions([]string{"api", "users", "--limit", "5", "--format", "json"}, ServeOptions{Stdout: &out}); err != nil {
+			t.Fatalf("base path error = %v\n%s", err, out.String())
+		}
+		got := map[string]any{}
+		if err := json.Unmarshal([]byte(out.String()), &got); err != nil {
+			t.Fatalf("json.Unmarshal(base path) error = %v\n%s", err, out.String())
+		}
+		if got["ok"] != true || got["limit"] != "5" {
+			t.Fatalf("base path output = %#v", got)
+		}
+	})
+}
+
 type fetchTestApp struct {
 	handler http.Handler
 }

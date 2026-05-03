@@ -2,9 +2,14 @@ package incur
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCompletionsComplete(t *testing.T) {
@@ -147,6 +152,23 @@ func TestCompletionsRegister(t *testing.T) {
 		}
 	})
 
+	t.Run("bash exports completion env vars to the CLI subprocess", func(t *testing.T) {
+		requireCompletionShell(t, "bash")
+		dir := fakeCompletionCLIDir(t)
+		output := runCompletionShell(t, "bash", []string{
+			"-lc",
+			`PATH=` + shellSingleQuote(dir) + `:$PATH
+` + Register(ShellBash, "fake-cli") + `
+COMP_WORDS=('fake-cli' 'build' '')
+COMP_CWORD=2
+_incur_complete_fake_cli
+printf '%s' "${COMPREPLY[*]}"`,
+		}, dir)
+		if output != "bash:2" {
+			t.Fatalf("output = %q, want %q", output, "bash:2")
+		}
+	})
+
 	t.Run("zsh generates compdef script", func(t *testing.T) {
 		script := Register(ShellZsh, "mycli")
 		for _, want := range []string{
@@ -161,6 +183,23 @@ func TestCompletionsRegister(t *testing.T) {
 		}
 	})
 
+	t.Run("zsh exports completion env vars to the CLI subprocess", func(t *testing.T) {
+		requireCompletionShell(t, "zsh")
+		dir := fakeCompletionCLIDir(t)
+		output := runCompletionShell(t, "zsh", []string{
+			"-lc",
+			`compdef() { : }
+_describe() { print -r -- "${(j:|:)${(@P)2}}" }
+` + Register(ShellZsh, "fake-cli") + `
+words=('fake-cli' 'build' '')
+CURRENT=3
+_incur_complete_fake_cli`,
+		}, dir)
+		if strings.TrimSpace(output) != "zsh:2" {
+			t.Fatalf("output = %q, want %q", output, "zsh:2")
+		}
+	})
+
 	t.Run("fish generates complete command", func(t *testing.T) {
 		script := Register(ShellFish, "mycli")
 		for _, want := range []string{
@@ -171,6 +210,19 @@ func TestCompletionsRegister(t *testing.T) {
 			if !strings.Contains(script, want) {
 				t.Fatalf("fish script missing %q:\n%s", want, script)
 			}
+		}
+	})
+
+	t.Run("fish passes completion env vars to the CLI subprocess", func(t *testing.T) {
+		requireCompletionShell(t, "fish")
+		dir := fakeCompletionCLIDir(t)
+		output := runCompletionShell(t, "fish", []string{
+			"-c",
+			Register(ShellFish, "fake-cli") + `
+complete --do-complete 'fake-cli '`,
+		}, dir)
+		if strings.TrimSpace(output) != "fish:missing" {
+			t.Fatalf("output = %q, want %q", output, "fish:missing")
 		}
 	})
 
@@ -377,6 +429,57 @@ func serveCompletionCli(t *testing.T, cli *Cli, argv []string, env ...map[string
 	var out bytes.Buffer
 	err := cli.ServeWithOptions(argv, ServeOptions{Stdout: &out})
 	return out.String(), err
+}
+
+func requireCompletionShell(t *testing.T, shell string) {
+	t.Helper()
+	if _, err := exec.LookPath(shell); err != nil {
+		t.Skipf("%s not available: %v", shell, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := exec.CommandContext(ctx, shell, "-c", ":").Run(); err != nil {
+		t.Skipf("%s not runnable: %v", shell, err)
+	}
+}
+
+func fakeCompletionCLIDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake-cli")
+	script := `#!/bin/sh
+if [ -n "$COMPLETE" ]; then
+  printf '%s' "$COMPLETE:${_COMPLETE_INDEX:-missing}"
+else
+  printf 'missing'
+fi
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake CLI: %v", err)
+	}
+	return dir
+}
+
+func runCompletionShell(t *testing.T, shell string, args []string, dir string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, shell, args...)
+	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	stderr := bytes.Buffer{}
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if ctx.Err() == context.DeadlineExceeded {
+		t.Fatalf("%s timed out", shell)
+	}
+	if err != nil {
+		t.Fatalf("%s failed: %v\nstderr:\n%s\nstdout:\n%s", shell, err, stderr.String(), string(out))
+	}
+	return string(out)
+}
+
+func shellSingleQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 func candidateValues(candidates []Candidate) []string {

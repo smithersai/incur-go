@@ -3,6 +3,7 @@ package incur
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -356,6 +357,280 @@ func TestParse_Errors(t *testing.T) {
 	}
 }
 
+func TestParse_TypeScriptParityCases(t *testing.T) {
+	t.Run("returns empty args and options when no schemas", func(t *testing.T) {
+		got, err := Parse(nil, ParseOptions{})
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		if len(got.Args) != 0 || len(got.Options) != 0 {
+			t.Fatalf("Parse() = %#v, want empty args/options", got)
+		}
+	})
+
+	t.Run("parses flag value forms and short alias", func(t *testing.T) {
+		options := &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{"state": {Type: "string"}}}
+		cases := []struct {
+			argv []string
+			opts ParseOptions
+			want string
+		}{
+			{argv: []string{"--state", "open"}, opts: ParseOptions{Options: options}, want: "open"},
+			{argv: []string{"--state=closed"}, opts: ParseOptions{Options: options}, want: "closed"},
+			{argv: []string{"-s", "open"}, opts: ParseOptions{Options: options, Alias: map[string]string{"state": "s"}}, want: "open"},
+		}
+		for _, tc := range cases {
+			got, err := Parse(tc.argv, tc.opts)
+			if err != nil {
+				t.Fatalf("Parse(%v) error = %v", tc.argv, err)
+			}
+			if got.Options["state"] != tc.want {
+				t.Fatalf("Parse(%v).Options[state] = %#v, want %q", tc.argv, got.Options["state"], tc.want)
+			}
+		}
+	})
+
+	t.Run("parses boolean long flags and values", func(t *testing.T) {
+		options := &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{
+			"dry":     {Type: "boolean"},
+			"verbose": {Type: "boolean"},
+		}}
+		cases := []struct {
+			argv []string
+			key  string
+			want bool
+		}{
+			{argv: []string{"--verbose"}, key: "verbose", want: true},
+			{argv: []string{"--no-verbose"}, key: "verbose", want: false},
+			{argv: []string{"--dry", "true"}, key: "dry", want: true},
+		}
+		for _, tc := range cases {
+			got, err := Parse(tc.argv, ParseOptions{Options: options})
+			if err != nil {
+				t.Fatalf("Parse(%v) error = %v", tc.argv, err)
+			}
+			if got.Options[tc.key] != tc.want {
+				t.Fatalf("Parse(%v).Options[%s] = %#v, want %v", tc.argv, tc.key, got.Options[tc.key], tc.want)
+			}
+		}
+	})
+
+	t.Run("applies defaults and allows omitted optional fields", func(t *testing.T) {
+		got, err := Parse(nil, ParseOptions{Options: &JSONSchema{
+			Type: "object",
+			Properties: map[string]*JSONSchema{
+				"limit":   {Type: "number", Default: 30},
+				"verbose": {Type: "boolean"},
+			},
+		}})
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		if !reflect.DeepEqual(got.Options, map[string]any{"limit": 30}) {
+			t.Fatalf("Options = %#v, want limit default only", got.Options)
+		}
+	})
+
+	t.Run("captures missing and invalid field metadata", func(t *testing.T) {
+		_, err := Parse(nil, ParseOptions{Args: &JSONSchema{
+			Type:       "object",
+			Properties: map[string]*JSONSchema{"name": {Type: "string"}},
+			Required:   []string{"name"},
+		}})
+		var validationErr *ValidationError
+		if !errors.As(err, &validationErr) || len(validationErr.FieldErrors) != 1 {
+			t.Fatalf("missing arg error = %T %#v", err, err)
+		}
+		if validationErr.FieldErrors[0].Path != "name" || validationErr.FieldErrors[0].Received != "undefined" {
+			t.Fatalf("field error = %#v", validationErr.FieldErrors[0])
+		}
+		if validationErr.Message != "missing required argument <name>" {
+			t.Fatalf("message = %q", validationErr.Message)
+		}
+
+		_, err = Parse([]string{"--state", "invalid"}, ParseOptions{Options: &JSONSchema{
+			Type: "object",
+			Properties: map[string]*JSONSchema{
+				"state": {Type: "string", Enum: []any{"open", "closed"}},
+			},
+		}})
+		if !errors.As(err, &validationErr) || len(validationErr.FieldErrors) != 1 {
+			t.Fatalf("enum error = %T %#v", err, err)
+		}
+		if validationErr.FieldErrors[0].Path != "state" || validationErr.FieldErrors[0].Received != "invalid" {
+			t.Fatalf("field error = %#v", validationErr.FieldErrors[0])
+		}
+		if !strings.Contains(validationErr.Message, "invalid value for option --state") {
+			t.Fatalf("message = %q", validationErr.Message)
+		}
+	})
+
+	t.Run("stacks short aliases", func(t *testing.T) {
+		options := &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{
+			"debug":   {Type: "boolean", Default: false},
+			"format":  {Type: "string", Default: "text"},
+			"verbose": {Type: "boolean", Default: false},
+		}}
+		alias := map[string]string{"verbose": "v", "debug": "D", "format": "f"}
+
+		got, err := Parse([]string{"-vD"}, ParseOptions{Options: options, Alias: alias})
+		if err != nil {
+			t.Fatalf("Parse(-vD) error = %v", err)
+		}
+		if got.Options["verbose"] != true || got.Options["debug"] != true {
+			t.Fatalf("Options = %#v, want verbose/debug true", got.Options)
+		}
+
+		got, err = Parse([]string{"-vDf", "json"}, ParseOptions{Options: options, Alias: alias})
+		if err != nil {
+			t.Fatalf("Parse(-vDf json) error = %v", err)
+		}
+		if got.Options["verbose"] != true || got.Options["debug"] != true || got.Options["format"] != "json" {
+			t.Fatalf("Options = %#v, want stacked booleans plus format", got.Options)
+		}
+	})
+
+	t.Run("rejects invalid stacked short aliases", func(t *testing.T) {
+		options := &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{
+			"format":  {Type: "string"},
+			"verbose": {Type: "boolean", Default: false},
+		}}
+		alias := map[string]string{"format": "f", "verbose": "v"}
+		for _, argv := range [][]string{{"-fv"}, {"-vf"}, {"-vx"}} {
+			_, err := Parse(argv, ParseOptions{Options: options, Alias: alias})
+			var parseErr *ParseError
+			if !errors.As(err, &parseErr) {
+				t.Fatalf("Parse(%v) error = %T %v, want ParseError", argv, err, err)
+			}
+		}
+	})
+
+	t.Run("detects arrays and count flags through defaults", func(t *testing.T) {
+		options := &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{
+			"debug":   {Type: "boolean", Default: false},
+			"label":   {Type: "array", Items: &JSONSchema{Type: "string"}, Default: []any{}},
+			"verbose": {Type: "number", Default: 0, XCount: true},
+		}}
+		got, err := Parse([]string{"--label", "bug", "--label", "fix", "-vvD"}, ParseOptions{
+			Options: options,
+			Alias:   map[string]string{"verbose": "v", "debug": "D"},
+		})
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		want := map[string]any{"debug": true, "label": []string{"bug", "fix"}, "verbose": 2}
+		if !reflect.DeepEqual(got.Options, want) {
+			t.Fatalf("Options = %#v, want %#v", got.Options, want)
+		}
+	})
+
+	t.Run("count defaults to zero and repeated long flags increment", func(t *testing.T) {
+		options := &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{
+			"verbose": {Type: "number", Default: 0, XCount: true},
+		}}
+		got, err := Parse(nil, ParseOptions{Options: options})
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		if got.Options["verbose"] != 0 {
+			t.Fatalf("Options = %#v, want verbose 0", got.Options)
+		}
+
+		got, err = Parse([]string{"--verbose", "--verbose"}, ParseOptions{Options: options})
+		if err != nil {
+			t.Fatalf("Parse(repeated) error = %v", err)
+		}
+		if got.Options["verbose"] != 2 {
+			t.Fatalf("Options = %#v, want verbose 2", got.Options)
+		}
+	})
+
+	t.Run("parses positional args and options together", func(t *testing.T) {
+		got, err := Parse([]string{"myrepo", "--limit", "5"}, ParseOptions{
+			Args:    &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{"repo": {Type: "string"}}, Required: []string{"repo"}},
+			Options: &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{"limit": {Type: "number"}}},
+		})
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		if got.Args["repo"] != "myrepo" || got.Options["limit"] != 5 {
+			t.Fatalf("Parse() = %#v", got)
+		}
+	})
+
+	t.Run("config defaults normalize kebab keys and arrays", func(t *testing.T) {
+		got, err := Parse(nil, ParseOptions{
+			Defaults: map[string]any{"label": []string{"bug", "feature"}, "save-dev": true},
+			Options: &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{
+				"label":   {Type: "array", Items: &JSONSchema{Type: "string"}, Default: []any{}},
+				"saveDev": {Type: "boolean", Default: false},
+			}},
+		})
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		want := map[string]any{"label": []string{"bug", "feature"}, "saveDev": true}
+		if !reflect.DeepEqual(got.Options, want) {
+			t.Fatalf("Options = %#v, want %#v", got.Options, want)
+		}
+	})
+
+	t.Run("argv arrays replace config arrays", func(t *testing.T) {
+		got, err := Parse([]string{"--label", "bug", "--label", "feature"}, ParseOptions{
+			Defaults: map[string]any{"label": []any{"ops"}},
+			Options: &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{
+				"label": {Type: "array", Items: &JSONSchema{Type: "string"}, Default: []any{}},
+			}},
+		})
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		want := map[string]any{"label": []string{"bug", "feature"}}
+		if !reflect.DeepEqual(got.Options, want) {
+			t.Fatalf("Options = %#v, want %#v", got.Options, want)
+		}
+	})
+
+	t.Run("argv overrides invalid config defaults", func(t *testing.T) {
+		got, err := Parse([]string{"--limit", "5"}, ParseOptions{
+			Defaults: map[string]any{"limit": "oops"},
+			Options:  &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{"limit": {Type: "number"}}},
+		})
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		if got.Options["limit"] != 5 {
+			t.Fatalf("Options = %#v, want argv limit", got.Options)
+		}
+	})
+
+	t.Run("invalid config defaults fail when argv does not override them", func(t *testing.T) {
+		_, err := Parse(nil, ParseOptions{
+			Defaults: map[string]any{"limit": "oops"},
+			Options:  &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{"limit": {Type: "number"}}},
+		})
+		var validationErr *ValidationError
+		if !errors.As(err, &validationErr) {
+			t.Fatalf("Parse() error = %T %v, want ValidationError", err, err)
+		}
+	})
+
+	t.Run("defaults without options schema", func(t *testing.T) {
+		got, err := Parse(nil, ParseOptions{Defaults: map[string]any{}})
+		if err != nil {
+			t.Fatalf("Parse(empty defaults) error = %v", err)
+		}
+		if len(got.Options) != 0 {
+			t.Fatalf("Options = %#v, want empty", got.Options)
+		}
+		_, err = Parse(nil, ParseOptions{Defaults: map[string]any{"limit": 10}})
+		var parseErr *ParseError
+		if !errors.As(err, &parseErr) {
+			t.Fatalf("Parse(non-empty defaults) error = %T %v, want ParseError", err, err)
+		}
+	})
+}
+
 func TestParseEnv(t *testing.T) {
 	schema := &JSONSchema{
 		Type: "object",
@@ -426,6 +701,27 @@ func TestParseEnv(t *testing.T) {
 		var validationErr *ValidationError
 		if !errors.As(err, &validationErr) {
 			t.Fatalf("expected ValidationError, got %T (%v)", err, err)
+		}
+		if !strings.Contains(validationErr.Message, "invalid value for environment variable PORT") {
+			t.Fatalf("ValidationError.Message = %q", validationErr.Message)
+		}
+	})
+
+	t.Run("returns env-specific message for missing required values", func(t *testing.T) {
+		_, err := ParseEnv(schema, map[string]string{
+			"TRIES": "3",
+			"DEBUG": "1",
+			"NAME":  "incur",
+		})
+		if err == nil {
+			t.Fatal("ParseEnv() expected error")
+		}
+		var validationErr *ValidationError
+		if !errors.As(err, &validationErr) {
+			t.Fatalf("expected ValidationError, got %T (%v)", err, err)
+		}
+		if validationErr.Message != "missing required environment variable PORT" {
+			t.Fatalf("ValidationError.Message = %q", validationErr.Message)
 		}
 	})
 }

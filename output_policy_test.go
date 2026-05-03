@@ -174,6 +174,27 @@ func TestOutputPolicy(t *testing.T) {
 			t.Fatalf("human=%q piped=%q, want suppressed human and piped data", human, piped)
 		}
 	})
+
+	t.Run("agent-only nested streaming still shows errors in human mode", func(t *testing.T) {
+		cli := New("test")
+		admin := New("admin", WithOutputPolicy(OutputPolicyAgentOnly))
+		admin.Command("stream", &CommandDef{StreamHandler: func(ctx *CommandContext) (<-chan any, error) {
+			ch := make(chan any, 2)
+			ch <- map[string]any{"step": 1}
+			ch <- ctx.Error(ErrorOpts{Code: "STREAM_FAIL", Message: "stream failed"})
+			close(ch)
+			return ch, nil
+		}})
+		cli.Group("admin", admin)
+
+		out, err := servePolicy(t, cli, []string{"admin", "stream"}, true)
+		if err == nil {
+			t.Fatal("ServeWithOptions() error = nil, want stream error")
+		}
+		if strings.Contains(out, "step: 1") || !strings.Contains(out, "stream failed") {
+			t.Fatalf("output = %q, want error without suppressed chunk", out)
+		}
+	})
 }
 
 func pongCommand(policy OutputPolicy) *CommandDef {

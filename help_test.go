@@ -282,6 +282,39 @@ func TestHelpFormatRoot(t *testing.T) {
 			"--config <path>                     Load JSON option defaults from a file",
 		})
 	})
+
+	t.Run("integrates root command args with subcommands", func(t *testing.T) {
+		out := FormatRoot("tool", RootHelpOptions{
+			Description: "A tool with a default action",
+			Root:        true,
+			RootCommand: &CommandDef{
+				ArgsSchema: &JSONSchema{
+					Type: "object",
+					Properties: map[string]*JSONSchema{
+						"query": {Type: "string", Description: "Search query"},
+					},
+				},
+			},
+			Commands: []HelpCommand{
+				{Name: "info", Description: "Show info"},
+				{Name: "version", Description: "Show version"},
+			},
+		})
+		assertOutputContainsAll(t, out, []string{
+			"tool \u2014 A tool with a default action",
+			"Usage: tool [query] | <command>",
+			"Arguments:",
+			"query  Search query",
+			"Commands:",
+			"info     Show info",
+			"version  Show version",
+			"Integrations:",
+			"Global Options:",
+		})
+		if strings.Count(out, "Usage:") != 1 {
+			t.Fatalf("root help =\n%s\nwant one usage line", out)
+		}
+	})
 }
 
 func boolOptionSchema(name string, defaultValue *any) *JSONSchema {
