@@ -202,6 +202,101 @@ func TestMCPProtocolParity(t *testing.T) {
 		}
 	})
 
+	t.Run("malformed json returns parse error", func(t *testing.T) {
+		var out strings.Builder
+		err := ServeMCP("test-cli", "1.0.0", cli.commands, MCPOptions{
+			Reader: strings.NewReader("{not-json}\n"),
+			Writer: &out,
+		})
+		if err != nil {
+			t.Fatalf("ServeMCP() error = %v", err)
+		}
+		var response map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimSpace(out.String())), &response); err != nil {
+			t.Fatalf("response is not json: %v\n%s", err, out.String())
+		}
+		rpcErr := response["error"].(map[string]any)
+		if rpcErr["code"] != float64(-32700) {
+			t.Fatalf("response = %#v", response)
+		}
+	})
+
+	t.Run("non-object json returns invalid request", func(t *testing.T) {
+		var out strings.Builder
+		err := ServeMCP("test-cli", "1.0.0", cli.commands, MCPOptions{
+			Reader: strings.NewReader("[]\n"),
+			Writer: &out,
+		})
+		if err != nil {
+			t.Fatalf("ServeMCP() error = %v", err)
+		}
+		var response map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimSpace(out.String())), &response); err != nil {
+			t.Fatalf("response is not json: %v\n%s", err, out.String())
+		}
+		rpcErr := response["error"].(map[string]any)
+		if rpcErr["code"] != float64(-32600) {
+			t.Fatalf("response = %#v", response)
+		}
+	})
+
+	t.Run("invalid request without id returns invalid request", func(t *testing.T) {
+		var out strings.Builder
+		err := ServeMCP("test-cli", "1.0.0", cli.commands, MCPOptions{
+			Reader: strings.NewReader("{}\n"),
+			Writer: &out,
+		})
+		if err != nil {
+			t.Fatalf("ServeMCP() error = %v", err)
+		}
+		var response map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimSpace(out.String())), &response); err != nil {
+			t.Fatalf("response is not json: %v\n%s", err, out.String())
+		}
+		rpcErr := response["error"].(map[string]any)
+		if response["id"] != nil || rpcErr["code"] != float64(-32600) {
+			t.Fatalf("response = %#v", response)
+		}
+	})
+
+	t.Run("structurally invalid request returns invalid request with id", func(t *testing.T) {
+		var out strings.Builder
+		err := ServeMCP("test-cli", "1.0.0", cli.commands, MCPOptions{
+			Reader: strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":1}` + "\n"),
+			Writer: &out,
+		})
+		if err != nil {
+			t.Fatalf("ServeMCP() error = %v", err)
+		}
+		var response map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimSpace(out.String())), &response); err != nil {
+			t.Fatalf("response is not json: %v\n%s", err, out.String())
+		}
+		rpcErr := response["error"].(map[string]any)
+		if response["id"] != float64(9) || rpcErr["code"] != float64(-32600) {
+			t.Fatalf("response = %#v", response)
+		}
+	})
+
+	t.Run("wrong jsonrpc version returns invalid request", func(t *testing.T) {
+		var out strings.Builder
+		err := ServeMCP("test-cli", "1.0.0", cli.commands, MCPOptions{
+			Reader: strings.NewReader(`{"jsonrpc":"1.0","id":10,"method":"ping"}` + "\n"),
+			Writer: &out,
+		})
+		if err != nil {
+			t.Fatalf("ServeMCP() error = %v", err)
+		}
+		var response map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimSpace(out.String())), &response); err != nil {
+			t.Fatalf("response is not json: %v\n%s", err, out.String())
+		}
+		rpcErr := response["error"].(map[string]any)
+		if response["id"] != float64(10) || rpcErr["code"] != float64(-32600) {
+			t.Fatalf("response = %#v", response)
+		}
+	})
+
 	t.Run("tools/list returns all leaf commands", func(t *testing.T) {
 		responses := runMCPSession(t, cli, []map[string]any{
 			{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{}},

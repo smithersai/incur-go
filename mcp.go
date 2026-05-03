@@ -72,6 +72,13 @@ type ToolContent struct {
 
 type progressFunc func(progress int, chunk any) error
 
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      any             `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
 // ServeMCP serves a minimal MCP-compatible JSON-RPC stdio server.
 func ServeMCP(name, version string, commands map[string]*CommandEntry, opts MCPOptions) error {
 	reader := opts.Reader
@@ -92,21 +99,38 @@ func ServeMCP(name, version string, commands map[string]*CommandEntry, opts MCPO
 	}
 
 	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
-		var req struct {
-			JSONRPC string          `json:"jsonrpc"`
-			ID      any             `json:"id"`
-			Method  string          `json:"method"`
-			Params  json.RawMessage `json:"params"`
-		}
-		if err := json.Unmarshal([]byte(line), &req); err != nil {
+		var raw json.RawMessage
+		if err := json.Unmarshal([]byte(line), &raw); err != nil {
+			writeRPCError(writer, nil, -32700, "parse error")
 			continue
 		}
-		if req.ID == nil || strings.HasPrefix(req.Method, "notifications/") {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+			writeRPCError(writer, nil, -32600, "invalid request")
+			continue
+		}
+		var id any
+		_, hasID := fields["id"]
+		if hasID {
+			_ = json.Unmarshal(fields["id"], &id)
+		}
+		var req rpcRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			writeRPCError(writer, id, -32600, "invalid request")
+			continue
+		}
+		req.ID = id
+		if req.JSONRPC != "2.0" || req.Method == "" {
+			writeRPCError(writer, req.ID, -32600, "invalid request")
+			continue
+		}
+		if !hasID || strings.HasPrefix(req.Method, "notifications/") {
 			continue
 		}
 		var result any
@@ -183,7 +207,9 @@ func ServeMCP(name, version string, commands map[string]*CommandEntry, opts MCPO
 		case "ping":
 			result = map[string]any{}
 		default:
-			rpcErr = map[string]any{"code": -32601, "message": "method not found"}
+			if rpcErr == nil {
+				rpcErr = map[string]any{"code": -32601, "message": "method not found"}
+			}
 		}
 		resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
 		if rpcErr != nil {
@@ -195,6 +221,19 @@ func ServeMCP(name, version string, commands map[string]*CommandEntry, opts MCPO
 		_, _ = fmt.Fprintln(writer, string(data))
 	}
 	return scanner.Err()
+}
+
+func writeRPCError(writer io.Writer, id any, code int, message string) {
+	resp := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"error":   map[string]any{"code": code, "message": message},
+	}
+	data, err := json.Marshal(resp)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintln(writer, string(data))
 }
 
 // CollectTools recursively collects leaf commands as MCP tools.
