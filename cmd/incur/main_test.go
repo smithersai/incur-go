@@ -14,8 +14,20 @@ func TestRunUsage(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("run() code = %d, want 2", code)
 	}
-	if !strings.Contains(stderr.String(), "Usage: incur generate") {
+	if !strings.Contains(stderr.String(), "Usage: incur gen") || !strings.Contains(stderr.String(), "incur generate") {
 		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestRunHelp(t *testing.T) {
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	code := run([]string{"--help"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("run() code = %d, want 0", code)
+	}
+	if !strings.Contains(stdout.String(), "Usage: incur gen") || stderr.Len() != 0 {
+		t.Fatalf("stdout = %q stderr = %q", stdout.String(), stderr.String())
 	}
 }
 
@@ -53,5 +65,27 @@ func TestRunGenerate(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "type GreetArgs struct") {
 		t.Fatalf("generated output = %s", data)
+	}
+}
+
+func TestRunGenAlias(t *testing.T) {
+	dir := t.TempDir()
+	args := filepath.Join(dir, "args.json")
+	out := filepath.Join(dir, "generated.go")
+	cfg := filepath.Join(dir, "incur.yaml")
+	if err := os.WriteFile(args, []byte(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("package: demo\noutput: "+out+"\ncommands:\n  - name: greet\n    args: "+args+"\n    handler: Greet\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stderr bytes.Buffer
+	code := run([]string{"gen", cfg}, nil, &stderr)
+	if code != 0 {
+		t.Fatalf("run() code = %d stderr=%s", code, stderr.String())
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("generated output missing: %v", err)
 	}
 }
