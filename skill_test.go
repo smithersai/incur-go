@@ -199,7 +199,9 @@ func TestSkillHash(t *testing.T) {
 	c := []CommandInfo{{Name: "greet", ArgsSchema: &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{"name": {Type: "string"}}}}}
 	d := []CommandInfo{{Name: "greet", ArgsSchema: &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{"age": {Type: "number"}, "name": {Type: "string"}}}}}
 
-	if Hash(a) != Hash(a) {
+	firstHash := Hash(a)
+	secondHash := Hash(a)
+	if firstHash != secondHash {
 		t.Fatal("Hash() is not stable")
 	}
 	if Hash(a) == Hash(append(a, CommandInfo{Name: "greet", Description: "Say hello"})) {
