@@ -101,10 +101,7 @@ func ParseFilter(expression string) ([]FilterPath, error) {
 			}
 			path = append(path, SliceSegment{Start: start, End: end})
 
-			remaining = remaining[closeBracket+1:]
-			if strings.HasPrefix(remaining, ".") {
-				remaining = remaining[1:]
-			}
+			remaining = strings.TrimPrefix(remaining[closeBracket+1:], ".")
 		}
 
 		paths = append(paths, path)

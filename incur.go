@@ -1133,10 +1133,7 @@ func (c *Cli) writeCommandNotFound(stdout io.Writer, flags builtinFlags, display
 			parent += " " + strings.Join(resolved.path, " ")
 		}
 	}
-	candidates := []string{}
-	for _, name := range canonicalCommandNames(commands) {
-		candidates = append(candidates, name)
-	}
+	candidates := append([]string{}, canonicalCommandNames(commands)...)
 	if len(resolved.path) == 0 {
 		candidates = append(candidates, "completions", "mcp", "skills")
 	}
@@ -2126,10 +2123,6 @@ func canonicalCommandNames(commands map[string]*CommandEntry) []string {
 	return names
 }
 
-func (c *Cli) collectSkillCommands(prefix []string) ([]CommandInfo, map[string]string) {
-	return c.collectSkillCommandsWithRoot(prefix, true)
-}
-
 func (c *Cli) collectSkillCommandsWithRoot(prefix []string, includeRoot bool) ([]CommandInfo, map[string]string) {
 	groups := map[string]string{}
 	out := []CommandInfo{}
@@ -2359,39 +2352,6 @@ func firstNonFlag(values []string) string {
 
 func suggestCommand(input string, candidates []string) string {
 	return helpers.Suggest(input, candidates)
-}
-
-func levenshteinLocal(a, b string) int {
-	if a == b {
-		return 0
-	}
-	prev := make([]int, len(b)+1)
-	for j := range prev {
-		prev[j] = j
-	}
-	for i := 1; i <= len(a); i++ {
-		cur := make([]int, len(b)+1)
-		cur[0] = i
-		for j := 1; j <= len(b); j++ {
-			cost := 0
-			if a[i-1] != b[j-1] {
-				cost = 1
-			}
-			cur[j] = minInt(cur[j-1]+1, prev[j]+1, prev[j-1]+cost)
-		}
-		prev = cur
-	}
-	return prev[len(b)]
-}
-
-func minInt(values ...int) int {
-	out := values[0]
-	for _, value := range values[1:] {
-		if value < out {
-			out = value
-		}
-	}
-	return out
 }
 
 func plural(n int) string {

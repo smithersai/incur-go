@@ -375,62 +375,6 @@ func envRows(schema *JSONSchema, source map[string]string) []string {
 	return rows
 }
 
-func schemaRows(schema *JSONSchema, alias map[string]string, env map[string]string, flags bool) []string {
-	required := requiredSet(schema)
-	type row struct {
-		name string
-		typ  string
-		desc string
-	}
-	rows := []row{}
-	for _, key := range orderedPropertyKeys(schema) {
-		field := propertySchema(schema, key)
-		name := key
-		if flags {
-			name = "--" + helpers.ToKebab(key)
-			if short := alias[key]; short != "" {
-				name += ", -" + short
-			}
-		}
-		if !flags {
-			if _, ok := required[key]; ok {
-				name = "<" + name + ">"
-			} else {
-				name = "[" + name + "]"
-			}
-		}
-		typ := typeLabel(field)
-		desc := fieldDescription(field)
-		if env != nil {
-			if value, ok := env[key]; ok {
-				if desc != "" {
-					desc += " "
-				}
-				desc += "(current: " + value + ")"
-			}
-		}
-		rows = append(rows, row{name: name, typ: typ, desc: desc})
-	}
-	nameW, typeW := 0, 0
-	for _, row := range rows {
-		if len(row.name) > nameW {
-			nameW = len(row.name)
-		}
-		if len(row.typ) > typeW {
-			typeW = len(row.typ)
-		}
-	}
-	out := []string{}
-	for _, row := range rows {
-		line := fmt.Sprintf("  %-*s  %-*s", nameW, row.name, typeW, row.typ)
-		if row.desc != "" {
-			line += "  " + row.desc
-		}
-		out = append(out, strings.TrimRight(line, " "))
-	}
-	return out
-}
-
 func typeLabel(schema *JSONSchema) string {
 	if schema == nil {
 		return "any"
@@ -449,13 +393,6 @@ func typeLabel(schema *JSONSchema) string {
 		return typeLabel(schema.Items) + "[]"
 	}
 	return strings.Join(types, "|")
-}
-
-func fieldDescription(schema *JSONSchema) string {
-	if schema == nil {
-		return ""
-	}
-	return optionDescription(schema)
 }
 
 func optionDescription(schema *JSONSchema) string {
