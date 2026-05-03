@@ -1,16 +1,16 @@
 # Test Parity Audit
 
-Reference source: `/tmp/incur-ts-reference`.
+Reference source for this audit: `/Users/williamcory/wevm-incur` at `f13afdd75e43925471c210017133b89d712aced5`.
 
 Current assessment: **defensible as complete for the TypeScript test-suite parity target**. The Go rewrite has a case-level ledger for every TypeScript test invocation, the Go suite runs green in a Linux container, and local static gates pass. Raw counts are not directly comparable because the Go suite uses table-driven tests and runtime subtests.
 
 ## Counts
 
 - TypeScript reference: 939 `test`/`it` invocations across reference test files.
-- Go rewrite source: 129 top-level `Test...` functions and 350 `t.Run` subtests across 43 `_test.go` files.
+- Go rewrite source: 129 top-level `Test...` functions and 351 `t.Run` subtests across 43 `_test.go` files.
 - Runtime verification after the most recent additions: `docker run --rm -v "$PWD":/src -w /src golang:1.26 go test -count=1 ./...` passed for all five Go packages.
-- Local static verification after the most recent additions: `go build ./...`, `go vet ./...`, and all packages compile as test binaries with `go test -c`.
-- Case-level ledger: `TEST_PARITY_CASES.md` inventories all 939 TypeScript test invocations and maps each to a Go evidence bucket.
+- Local static verification after the most recent additions: `/opt/homebrew/bin/go build ./...`, `/opt/homebrew/bin/go vet ./...`, and all packages compile as test binaries with `/opt/homebrew/bin/go test -c`.
+- Case-level ledger: `TEST_PARITY_CASES.md` inventories all 939 TypeScript test invocations and maps each to a Go evidence bucket. `node scripts/verify-test-parity.mjs /Users/williamcory/wevm-incur` mechanically verified that the ledger matches the current upstream test line inventory.
 - Local macOS host caveat: runtime executable launch still hangs before program startup on this host. This reproduces for `go test ./internal -run TestNonexistent -count=1`, `go test ./... -run TestNonexistent -count=1`, a repo-local `go test -c` binary launched with `-test.list .`, `go run ./cmd/incur --help`, `go test std -run '^$'`, `CGO_ENABLED=0` test binaries, and a freshly compiled trivial C binary. Sampling shows the processes stopped at `_dyld_start`, before Go test setup or program code can execute. The Linux Docker run is the runtime gate for this audit.
 
 ## TypeScript File Coverage

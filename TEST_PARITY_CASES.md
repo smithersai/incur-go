@@ -1,6 +1,6 @@
 # TypeScript Test Case Parity Ledger
 
-Reference source: `/tmp/incur-ts-reference`.
+Reference source for this audit: `/Users/williamcory/wevm-incur` at `f13afdd75e43925471c210017133b89d712aced5`.
 
 This ledger mechanically inventories 939 TypeScript test invocations from reference test files and maps each case to the Go evidence bucket that covers the same behavior or the Go-specific replacement for TypeScript-only architecture tests.
 
