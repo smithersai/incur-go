@@ -2,12 +2,14 @@
 package incur
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // Agent describes an AI coding assistant skill location.
@@ -146,9 +148,18 @@ func InstallSkills(sourceDir string, opts InstallOptions) (*InstallResult, error
 	}
 
 	result := &InstallResult{}
-	for _, skill := range discoverSkills(sourceDir) {
-		canonicalDir := filepath.Join(canonicalBase, skill.name)
-		rmForce(canonicalDir)
+	skills, err := discoverSkills(sourceDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, skill := range skills {
+		canonicalDir, err := skillChildDir(canonicalBase, skill.name)
+		if err != nil {
+			return nil, err
+		}
+		if err := rmForce(canonicalDir); err != nil {
+			return nil, err
+		}
 		if err := os.MkdirAll(canonicalDir, 0o755); err != nil {
 			return nil, err
 		}
@@ -169,11 +180,16 @@ func InstallSkills(sourceDir string, opts InstallOptions) (*InstallResult, error
 			if !isGlobal {
 				agentSkillsDir = filepath.Join(cwd, agent.ProjectSkillsDir)
 			}
-			agentDir := filepath.Join(agentSkillsDir, skill.name)
+			agentDir, err := skillChildDir(agentSkillsDir, skill.name)
+			if err != nil {
+				continue
+			}
 			if agentDir == canonicalDir {
 				continue
 			}
-			rmForce(agentDir)
+			if err := rmForce(agentDir); err != nil {
+				continue
+			}
 			if err := os.MkdirAll(filepath.Dir(agentDir), 0o755); err != nil {
 				continue
 			}
@@ -205,7 +221,11 @@ func RemoveSkill(name string, opts RemoveOptions) error {
 	if isGlobal {
 		base = home
 	}
-	rmForce(filepath.Join(base, ".agents", "skills", sanitizeName(name)))
+	if dir, err := skillChildDir(filepath.Join(base, ".agents", "skills"), name); err == nil {
+		if err := rmForce(dir); err != nil {
+			return err
+		}
+	}
 	for _, agent := range DetectAgents() {
 		if agent.Universal {
 			continue
@@ -214,7 +234,13 @@ func RemoveSkill(name string, opts RemoveOptions) error {
 		if !isGlobal {
 			dir = filepath.Join(cwd, agent.ProjectSkillsDir)
 		}
-		rmForce(filepath.Join(dir, sanitizeName(name)))
+		target, err := skillChildDir(dir, name)
+		if err != nil {
+			continue
+		}
+		if err := rmForce(target); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -225,9 +251,9 @@ type discoveredSkill struct {
 	root bool
 }
 
-func discoverSkills(rootDir string) []discoveredSkill {
+func discoverSkills(rootDir string) ([]discoveredSkill, error) {
 	out := []discoveredSkill{}
-	filepath.WalkDir(rootDir, func(path string, entry os.DirEntry, err error) error {
+	err := filepath.WalkDir(rootDir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || !entry.IsDir() {
 			return nil
 		}
@@ -245,25 +271,62 @@ func discoverSkills(rootDir string) []discoveredSkill {
 		return filepath.SkipDir
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
-	return out
+	return out, err
 }
 
 func sanitizeName(name string) string {
 	name = strings.TrimSpace(name)
-	name = strings.ReplaceAll(name, "/", "-")
-	name = strings.ReplaceAll(name, "\\", "-")
-	name = strings.ReplaceAll(name, "..", "")
+	var b strings.Builder
+	lastDash := false
+	for _, r := range name {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' || r == '.' {
+			b.WriteRune(r)
+			lastDash = false
+			continue
+		}
+		if r == '/' || r == '\\' || unicode.IsSpace(r) {
+			if !lastDash {
+				b.WriteByte('-')
+				lastDash = true
+			}
+			continue
+		}
+		if !lastDash {
+			b.WriteByte('-')
+			lastDash = true
+		}
+	}
+	name = b.String()
+	for strings.Contains(name, "..") {
+		name = strings.ReplaceAll(name, "..", ".")
+	}
+	name = strings.Trim(name, ".- ")
 	if len(name) > 255 {
 		name = name[:255]
+		name = strings.Trim(name, ".- ")
 	}
-	if name == "" {
+	if name == "" || name == "." || name == ".." {
 		return "skill"
 	}
 	return name
 }
 
-func rmForce(path string) {
-	_ = os.RemoveAll(path)
+func skillChildDir(base, name string) (string, error) {
+	cleanBase := filepath.Clean(base)
+	cleanName := sanitizeName(name)
+	target := filepath.Join(cleanBase, cleanName)
+	rel, err := filepath.Rel(cleanBase, target)
+	if err != nil {
+		return "", err
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("unsafe skill path %q under %q", name, base)
+	}
+	return target, nil
+}
+
+func rmForce(path string) error {
+	return os.RemoveAll(path)
 }
 
 func copyFile(src, dst string) error {

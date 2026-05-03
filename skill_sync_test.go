@@ -25,7 +25,9 @@ func TestSkillGenerateSplitHashAndInstall(t *testing.T) {
 	if len(files) != 1 || !strings.Contains(files[0].Content, "Verbose output") {
 		t.Fatalf("files = %#v", files)
 	}
-	if Hash(cmds) != Hash(cmds) {
+	firstHash := Hash(cmds)
+	secondHash := Hash(cmds)
+	if firstHash != secondHash {
 		t.Fatalf("Hash() not stable")
 	}
 
@@ -44,6 +46,45 @@ func TestSkillGenerateSplitHashAndInstall(t *testing.T) {
 	}
 	if len(result.Paths) != 1 {
 		t.Fatalf("install result = %#v", result)
+	}
+}
+
+func TestSkillInstallSanitizesDangerousNames(t *testing.T) {
+	cwd := t.TempDir()
+	base := filepath.Join(cwd, ".agents", "skills")
+	keep := filepath.Join(base, "keep", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(keep), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keep, []byte("name: keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	src := t.TempDir()
+	skillDir := filepath.Join(src, "danger")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("name: .\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	global := false
+	result, err := InstallSkills(src, InstallOptions{Cwd: cwd, Global: &global})
+	if err != nil {
+		t.Fatalf("InstallSkills() error = %v", err)
+	}
+	if len(result.Paths) != 1 || filepath.Base(result.Paths[0]) != "skill" {
+		t.Fatalf("install result = %#v, want sanitized skill path", result)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("existing skill was removed: %v", err)
+	}
+	if err := RemoveSkill(".", RemoveOptions{Cwd: cwd, Global: &global}); err != nil {
+		t.Fatalf("RemoveSkill() error = %v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("RemoveSkill removed base contents: %v", err)
 	}
 }
 
