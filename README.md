@@ -1,15 +1,16 @@
-# incur (Go) — unofficial slop fork
+# incur (Go) — slop fork
 
-> [!WARNING]
-> This is a **third-party, unaffiliated Go port** of [wevm/incur](https://github.com/wevm/incur),
-> a TypeScript framework for building agent-friendly CLIs.
->
-> It was rewritten from TypeScript to Go by an LLM with minimal human curation.
-> Treat it as **slop**: experimental, partially tested, API may drift from the upstream
-> TypeScript project at any time, and bugs are likely.
->
-> If you want the real, supported, hand-crafted version, use the original:
-> **→ https://github.com/wevm/incur**
+This is a third-party, unaffiliated Go fork of [wevm/incur](https://github.com/wevm/incur),
+the TypeScript framework for building agent-friendly CLIs.
+
+It was rewritten from TypeScript to Go by an LLM, so the label is honest: this is a slop fork.
+It is also maintained as production software for real use. The upstream TypeScript tests are
+being ported across, with parity tracked in [`TEST_PARITY.md`](./TEST_PARITY.md) and
+[`TEST_PARITY_CASES.md`](./TEST_PARITY_CASES.md). The goal is to keep the spirit, shape, and
+ergonomics of incur available to Go programs without depending on Node.
+
+If you want the original TypeScript project, use upstream:
+https://github.com/wevm/incur
 
 ## What this is
 
@@ -17,8 +18,8 @@ A line-for-line(-ish) Go translation of [wevm/incur](https://github.com/wevm/inc
 ideas, design, naming, and API shape are theirs — credit goes entirely upstream. This repo just
 exists because someone wanted to use those ideas from a Go program without depending on Node.
 
-The original incur is the source of truth. If something here disagrees with it, the upstream
-TypeScript version is correct.
+The original incur is the design reference. This fork aims to stay close where that makes sense
+for Go, while making pragmatic Go-specific choices where the languages differ.
 
 ## Install
 
@@ -64,7 +65,7 @@ func main() {
 
 A more complete example lives in [`examples/basic`](./examples/basic/main.go).
 
-## What's (probably) here
+## What's here
 
 The same surface as upstream incur, translated:
 
@@ -81,25 +82,26 @@ The same surface as upstream incur, translated:
 For what each of these *means* and how they're meant to be used, **read the upstream README**:
 https://github.com/wevm/incur
 
-## What's (probably) missing or wrong
+## Current status
 
 - Type ergonomics: Go has no Zod equivalent, so schemas are hand-rolled `JSONSchema` structs
   instead of inferred from generics. The types are looser than the TypeScript version.
-- Edge-case behavior may differ from upstream. Tests cover the happy paths; corners may rot.
-- API stability: zero. Expect breaking changes whenever upstream changes or whenever the next
-  rewrite pass happens.
-- No published releases yet. Pin a commit if you depend on it.
+- Behavior is intended to track upstream incur, with Go-specific differences where necessary.
+- Test coverage is being ported from upstream instead of treated as a loose smoke-test suite.
+- This is new software, so normal early-project caveats apply and APIs may evolve before stable
+  releases.
+- No published releases yet. Pin a commit if you need reproducible builds.
 
 ## Contributing
 
-Probably don't. Open issues on the upstream [wevm/incur](https://github.com/wevm/incur) for
-anything design-related — those are the people who actually thought about this. PRs here are
-welcome for clear bugs in the Go translation, but feature requests should go upstream first.
+PRs are welcome for bugs, parity gaps, docs, tests, and Go-specific improvements. For broad
+product or API design changes, check the upstream [wevm/incur](https://github.com/wevm/incur)
+direction first so this fork stays recognizable.
 
 ## Credits
 
 Everything good about this library is from [wevm/incur](https://github.com/wevm/incur) and its
-authors. Everything bad is from the rewrite.
+authors. This fork exists to make those ideas usable from Go.
 
 ## License
 
