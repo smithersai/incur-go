@@ -1,7 +1,9 @@
 coverage
+.gomodcache/
 /incur
 *.test
 *.out
+*.o
 smithers.db
 smithers.db-shm
 smithers.db-wal
