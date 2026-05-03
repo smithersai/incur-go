@@ -146,6 +146,75 @@ func TestOpenAPIIntegrationParity(t *testing.T) {
 		assertOutputContainsAll(t, out.String(), []string{"VALIDATION_ERROR"})
 	})
 
+	t.Run("non-2xx OpenAPI responses become command errors", func(t *testing.T) {
+		errorHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusLocked)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "resource locked"})
+		})
+		commands, err := GenerateCommands(&openapi3.T{
+			OpenAPI: "3.0.0",
+			Paths: openapi3.NewPaths(openapi3.WithPath("/locked", &openapi3.PathItem{
+				Get: &openapi3.Operation{OperationID: "locked", Summary: "Locked"},
+			})),
+		}, errorHandler, OpenAPIOptions{})
+		if err != nil {
+			t.Fatalf("GenerateCommands() error = %v", err)
+		}
+		result, err := Execute(commands["locked"], ExecuteOptions{Mode: ParseModeFlat})
+		if err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if result.OK || result.Error == nil || result.Error.Code != "HTTP_423" || result.Error.Message != "resource locked" {
+			t.Fatalf("result = %#v, want HTTP error result", result)
+		}
+	})
+
+	t.Run("non-GET operations preserve query params outside JSON body", func(t *testing.T) {
+		spec := &openapi3.T{
+			OpenAPI: "3.0.0",
+			Paths: openapi3.NewPaths(openapi3.WithPath("/search", &openapi3.PathItem{
+				Post: &openapi3.Operation{
+					OperationID: "search",
+					Parameters: openapi3.Parameters{&openapi3.ParameterRef{Value: &openapi3.Parameter{
+						Name:   "limit",
+						In:     "query",
+						Schema: &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"number"}}},
+					}}},
+					RequestBody: &openapi3.RequestBodyRef{Value: &openapi3.RequestBody{Content: openapi3.Content{
+						"application/json": &openapi3.MediaType{Schema: &openapi3.SchemaRef{Value: &openapi3.Schema{
+							Type:       &openapi3.Types{"object"},
+							Properties: openapi3.Schemas{"name": &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"string"}}}},
+						}}},
+					}}},
+				},
+			})),
+		}
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"limit": r.URL.Query().Get("limit"),
+				"body":  body,
+			})
+		})
+		commands, err := GenerateCommands(spec, handler, OpenAPIOptions{})
+		if err != nil {
+			t.Fatalf("GenerateCommands() error = %v", err)
+		}
+		result, err := Execute(commands["search"], ExecuteOptions{Mode: ParseModeFlat, Params: map[string]any{"limit": 5, "name": "Ada"}})
+		if err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		data := result.Data.(map[string]any)
+		body := data["body"].(map[string]any)
+		if data["limit"] != "5" || body["name"] != "Ada" {
+			t.Fatalf("data = %#v, want query limit and body name", data)
+		}
+		if _, ok := body["limit"]; ok {
+			t.Fatalf("query param leaked into body: %#v", body)
+		}
+	})
+
 	t.Run("base path prepends to generated request paths", func(t *testing.T) {
 		prefixed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")

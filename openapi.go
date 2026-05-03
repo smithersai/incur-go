@@ -25,6 +25,12 @@ type OpenAPIOptions struct {
 	BaseURL string
 }
 
+type openAPIRequestLayout struct {
+	Query  map[string]struct{}
+	Header map[string]struct{}
+	Body   map[string]struct{}
+}
+
 // GenerateCommands converts an OpenAPI spec to incur command definitions.
 func GenerateCommands(spec *openapi3.T, handler http.Handler, opts OpenAPIOptions) (map[string]*CommandDef, error) {
 	if spec == nil || spec.Paths == nil {
@@ -65,13 +71,14 @@ func GenerateCommands(spec *openapi3.T, handler http.Handler, opts OpenAPIOption
 			args, options := schemasFromOperation(path, item, op)
 			operationPath := path
 			operationMethod := method
+			layout := requestLayoutFromOperation(item, op)
 			commands[name] = &CommandDef{
 				Name:          name,
 				Description:   firstNonEmpty(op.Summary, op.Description),
 				ArgsSchema:    args,
 				OptionsSchema: options,
 				Handler: func(ctx *CommandContext) (any, error) {
-					return callOpenAPIHandler(handler, operationMethod, operationPath, ctx, opts)
+					return callOpenAPIHandler(handler, operationMethod, operationPath, ctx, opts, layout)
 				},
 			}
 		}
@@ -129,6 +136,44 @@ func schemasFromOperation(path string, item *openapi3.PathItem, op *openapi3.Ope
 	return args, options
 }
 
+func requestLayoutFromOperation(item *openapi3.PathItem, op *openapi3.Operation) openAPIRequestLayout {
+	layout := openAPIRequestLayout{
+		Query:  map[string]struct{}{},
+		Header: map[string]struct{}{},
+		Body:   map[string]struct{}{},
+	}
+	addParam := func(param *openapi3.Parameter) {
+		if param == nil {
+			return
+		}
+		switch param.In {
+		case "query":
+			layout.Query[param.Name] = struct{}{}
+		case "header":
+			layout.Header[param.Name] = struct{}{}
+		}
+	}
+	for _, ref := range item.Parameters {
+		if ref != nil {
+			addParam(ref.Value)
+		}
+	}
+	for _, ref := range op.Parameters {
+		if ref != nil {
+			addParam(ref.Value)
+		}
+	}
+	if op.RequestBody != nil && op.RequestBody.Value != nil {
+		if media := op.RequestBody.Value.Content.Get("application/json"); media != nil {
+			bodySchema := fromOpenAPISchemaRef(media.Schema)
+			for key := range bodySchema.Properties {
+				layout.Body[key] = struct{}{}
+			}
+		}
+	}
+	return layout
+}
+
 func fromOpenAPISchemaRef(ref *openapi3.SchemaRef) *JSONSchema {
 	if ref == nil || ref.Value == nil {
 		return &JSONSchema{}
@@ -171,7 +216,7 @@ func openAPIType(types *openapi3.Types) any {
 	return values
 }
 
-func callOpenAPIHandler(handler http.Handler, method string, path string, ctx *CommandContext, opts OpenAPIOptions) (any, error) {
+func callOpenAPIHandler(handler http.Handler, method string, path string, ctx *CommandContext, opts OpenAPIOptions, layout openAPIRequestLayout) (any, error) {
 	if handler == nil {
 		return nil, fmt.Errorf("nil OpenAPI handler")
 	}
@@ -186,19 +231,34 @@ func callOpenAPIHandler(handler http.Handler, method string, path string, ctx *C
 		u = strings.TrimRight(opts.BaseURL, "/") + "/" + strings.TrimLeft(path, "/")
 	}
 	query := url.Values{}
+	headers := http.Header{}
 	body := map[string]any{}
 	for key, value := range ctx.Options {
 		if value == nil {
 			continue
 		}
-		body[key] = value
-		query.Set(key, fmt.Sprint(value))
+		if _, ok := layout.Header[key]; ok {
+			headers.Set(key, fmt.Sprint(value))
+			continue
+		}
+		if _, ok := layout.Query[key]; ok {
+			query.Set(key, fmt.Sprint(value))
+			continue
+		}
+		if _, ok := layout.Body[key]; ok || len(layout.Body) == 0 {
+			body[key] = value
+		}
+	}
+	if len(query) > 0 {
+		separator := "?"
+		if strings.Contains(u, "?") {
+			separator = "&"
+		}
+		u += separator + query.Encode()
 	}
 	if method == http.MethodGet || method == http.MethodDelete || method == http.MethodHead {
-		if len(query) > 0 {
-			u += "?" + query.Encode()
-		}
 		req := httptest.NewRequest(method, u, nil)
+		req.Header = headers
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		return parseRecorder(rec)
@@ -206,6 +266,11 @@ func callOpenAPIHandler(handler http.Handler, method string, path string, ctx *C
 	data, _ := json.Marshal(body)
 	req := httptest.NewRequest(method, u, bytes.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
+	for key, values := range headers {
+		for _, value := range values {
+			req.Header.Add(key, value)
+		}
+	}
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	return parseRecorder(rec)
@@ -220,9 +285,36 @@ func parseRecorder(rec *httptest.ResponseRecorder) (any, error) {
 	}
 	var value any
 	if json.Unmarshal(data, &value) == nil {
-		return value, nil
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return value, nil
+		}
+		return nil, NewIncurError(IncurErrorOptions{
+			Code:    fmt.Sprintf("HTTP_%d", resp.StatusCode),
+			Message: openAPIErrorMessage(resp.StatusCode, value),
+		})
 	}
-	return string(data), nil
+	text := string(data)
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return text, nil
+	}
+	return nil, NewIncurError(IncurErrorOptions{
+		Code:    fmt.Sprintf("HTTP_%d", resp.StatusCode),
+		Message: openAPIErrorMessage(resp.StatusCode, text),
+	})
+}
+
+func openAPIErrorMessage(status int, value any) string {
+	if m, ok := value.(map[string]any); ok {
+		for _, key := range []string{"message", "error"} {
+			if message, ok := m[key].(string); ok && strings.TrimSpace(message) != "" {
+				return message
+			}
+		}
+	}
+	if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
+		return text
+	}
+	return fmt.Sprintf("HTTP %d", status)
 }
 
 func fallbackOperationName(method string, path string) string {
