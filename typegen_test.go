@@ -155,6 +155,28 @@ func TestTypegenFromCli(t *testing.T) {
 		})
 	})
 
+	t.Run("quotes non-identifier property names", func(t *testing.T) {
+		cli := New("test")
+		cli.Command("cmd", &CommandDef{
+			OptionsSchema: &JSONSchema{
+				Type: "object",
+				Properties: map[string]*JSONSchema{
+					"user-id": {Type: "string"},
+					"2fa":     {Type: "boolean"},
+				},
+				Required: []string{"user-id"},
+			},
+		})
+		got, err := TypegenFromCli(cli)
+		if err != nil {
+			t.Fatalf("TypegenFromCli() error = %v", err)
+		}
+		assertOutputContainsAll(t, got, []string{
+			`"user-id": string`,
+			`"2fa"?: boolean`,
+		})
+	})
+
 	t.Run("nil cli returns error", func(t *testing.T) {
 		if _, err := TypegenFromCli(nil); err == nil {
 			t.Fatal("TypegenFromCli(nil) error = nil")

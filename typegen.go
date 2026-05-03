@@ -59,7 +59,7 @@ func typegenSchemaToType(schema *JSONSchema) string {
 		if _, ok := required[key]; ok {
 			optional = ""
 		}
-		parts = append(parts, fmt.Sprintf("%s%s: %s", key, optional, typegenResolveType(propertySchema(schema, key), schema.Defs)))
+		parts = append(parts, fmt.Sprintf("%s%s: %s", typegenPropertyName(key), optional, typegenResolveType(propertySchema(schema, key), schema.Defs)))
 	}
 	if len(parts) == 0 {
 		return "{}"
@@ -143,12 +143,37 @@ func typegenResolveType(schema *JSONSchema, defs map[string]*JSONSchema) string 
 			if _, ok := required[key]; ok {
 				optional = ""
 			}
-			parts = append(parts, fmt.Sprintf("%s%s: %s", key, optional, typegenResolveType(propertySchema(schema, key), schema.Defs)))
+			parts = append(parts, fmt.Sprintf("%s%s: %s", typegenPropertyName(key), optional, typegenResolveType(propertySchema(schema, key), schema.Defs)))
 		}
 		return "{ " + strings.Join(parts, "; ") + " }"
 	default:
 		return "unknown"
 	}
+}
+
+func typegenPropertyName(key string) string {
+	if isTypeScriptIdentifier(key) {
+		return key
+	}
+	return typegenLiteral(key)
+}
+
+func isTypeScriptIdentifier(value string) bool {
+	if value == "" {
+		return false
+	}
+	for i, r := range value {
+		if i == 0 {
+			if r != '_' && r != '$' && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') {
+				return false
+			}
+			continue
+		}
+		if r != '_' && r != '$' && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 func typegenLiteral(value any) string {
