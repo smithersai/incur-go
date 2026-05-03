@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/smithersai/incur"
 	"gopkg.in/yaml.v3"
@@ -23,6 +25,8 @@ type Config struct {
 	Output string `json:"output" yaml:"output"`
 	// Commands lists command definitions.
 	Commands []CommandConfig `json:"commands" yaml:"commands"`
+	// BaseDir resolves relative schema and output paths. It is set by LoadConfig.
+	BaseDir string `json:"-" yaml:"-"`
 }
 
 // CommandConfig describes a generated command.
@@ -57,6 +61,7 @@ func LoadConfig(path string) (*Config, error) {
 	if cfg.Output == "" {
 		cfg.Output = "incur_generated.go"
 	}
+	cfg.BaseDir = filepath.Dir(path)
 	return &cfg, nil
 }
 
@@ -73,6 +78,7 @@ func Generate(config *Config) error {
 	if out == "" {
 		out = "incur_generated.go"
 	}
+	out = ConfigPath(config.BaseDir, out)
 	return os.WriteFile(out, code, 0o644)
 }
 
@@ -84,6 +90,9 @@ func GenerateSource(config *Config) ([]byte, error) {
 	pkg := config.Package
 	if pkg == "" {
 		pkg = "main"
+	}
+	if !validGoIdentifier(pkg) || token.Lookup(pkg).IsKeyword() {
+		return nil, fmt.Errorf("invalid package name %q", pkg)
 	}
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "package %s\n\n", pkg)
@@ -102,7 +111,7 @@ func GenerateSource(config *Config) ([]byte, error) {
 			if part.path == "" {
 				continue
 			}
-			schema, err := incur.LoadSchema(part.path)
+			schema, err := incur.LoadSchema(ConfigPath(config.BaseDir, part.path))
 			if err != nil {
 				return nil, err
 			}
@@ -135,21 +144,21 @@ func GenerateSource(config *Config) ([]byte, error) {
 		fmt.Fprintf(&b, "\tcli.Command(%q, &incur.CommandDef{\n", cmd.Name)
 		fmt.Fprintf(&b, "\t\tDescription: %q,\n", cmd.Description)
 		if cmd.Args != "" {
-			raw, err := os.ReadFile(cmd.Args)
+			raw, err := os.ReadFile(ConfigPath(config.BaseDir, cmd.Args))
 			if err != nil {
 				return nil, err
 			}
 			fmt.Fprintf(&b, "\t\tArgsSchema: mustSchema(%s),\n", strconv.Quote(string(raw)))
 		}
 		if cmd.Options != "" {
-			raw, err := os.ReadFile(cmd.Options)
+			raw, err := os.ReadFile(ConfigPath(config.BaseDir, cmd.Options))
 			if err != nil {
 				return nil, err
 			}
 			fmt.Fprintf(&b, "\t\tOptionsSchema: mustSchema(%s),\n", strconv.Quote(string(raw)))
 		}
 		if cmd.Output != "" {
-			raw, err := os.ReadFile(cmd.Output)
+			raw, err := os.ReadFile(ConfigPath(config.BaseDir, cmd.Output))
 			if err != nil {
 				return nil, err
 			}
@@ -162,7 +171,7 @@ func GenerateSource(config *Config) ([]byte, error) {
 
 	formatted, err := format.Source(b.Bytes())
 	if err != nil {
-		return b.Bytes(), nil
+		return nil, fmt.Errorf("format generated source: %w", err)
 	}
 	return formatted, nil
 }
@@ -319,6 +328,9 @@ func scalarPointerType(typ string) bool {
 }
 
 func schemaTypesLocal(schema *incur.JSONSchema) []string {
+	if schema == nil {
+		return nil
+	}
 	switch t := schema.Type.(type) {
 	case string:
 		return []string{t}
@@ -344,18 +356,63 @@ func schemaTypesLocal(schema *incur.JSONSchema) []string {
 }
 
 func exportedName(value string) string {
-	value = strings.ReplaceAll(value, "-", " ")
-	value = strings.ReplaceAll(value, "_", " ")
-	value = strings.ReplaceAll(value, "/", " ")
-	value = strings.ReplaceAll(value, ".", " ")
-	parts := strings.Fields(value)
-	if len(parts) == 0 {
-		return "Generated"
+	var words []string
+	var current []rune
+	flush := func() {
+		if len(current) == 0 {
+			return
+		}
+		words = append(words, string(current))
+		current = nil
 	}
-	for i, part := range parts {
-		parts[i] = strings.ToUpper(part[:1]) + part[1:]
+	for _, r := range value {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			current = append(current, r)
+			continue
+		}
+		flush()
 	}
-	return strings.Join(parts, "")
+	flush()
+
+	var b strings.Builder
+	for _, part := range words {
+		runes := []rune(part)
+		if len(runes) == 0 {
+			continue
+		}
+		b.WriteRune(unicode.ToUpper(runes[0]))
+		for _, r := range runes[1:] {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				b.WriteRune(r)
+			}
+		}
+	}
+	out := b.String()
+	if out == "" {
+		out = "Generated"
+	}
+	if !validGoIdentifier(out) || token.Lookup(out).IsKeyword() {
+		out = "Generated" + out
+	}
+	return out
+}
+
+func validGoIdentifier(value string) bool {
+	if value == "" {
+		return false
+	}
+	for i, r := range value {
+		if i == 0 {
+			if r != '_' && !unicode.IsLetter(r) {
+				return false
+			}
+			continue
+		}
+		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // ConfigPath resolves a config file path relative to cwd.
