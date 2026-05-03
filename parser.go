@@ -217,7 +217,7 @@ func Parse(argv []string, opts ParseOptions) (ParseResult, error) {
 		var fieldErrs []FieldError
 		parsedArgs, fieldErrs = validateObject(opts.Args, rawArgs, "")
 		if len(fieldErrs) > 0 {
-			return ParseResult{}, validationErrorFromFields(fieldErrs)
+			return ParseResult{}, argumentValidationErrorFromFields(fieldErrs)
 		}
 	}
 
@@ -245,7 +245,7 @@ func Parse(argv []string, opts ParseOptions) (ParseResult, error) {
 		var fieldErrs []FieldError
 		parsedOptions, fieldErrs = validateObject(opts.Options, merged, "")
 		if len(fieldErrs) > 0 {
-			return ParseResult{}, validationErrorFromFields(fieldErrs)
+			return ParseResult{}, optionValidationErrorFromFields(fieldErrs)
 		}
 	}
 
@@ -285,7 +285,7 @@ func ParseEnv(schema *JSONSchema, source map[string]string) (map[string]any, err
 
 	parsed, fieldErrs := validateObject(schema, raw, "")
 	if len(fieldErrs) > 0 {
-		return nil, validationErrorFromFields(fieldErrs)
+		return nil, envValidationErrorFromFields(fieldErrs)
 	}
 	return parsed, nil
 }
@@ -504,7 +504,14 @@ func coerceBool(value any, mode coerceMode) (bool, bool) {
 		if mode == coerceModeEnv {
 			return v == "true" || v == "1", true
 		}
-		return v == "true", true
+		switch strings.ToLower(v) {
+		case "true", "1":
+			return true, true
+		case "false", "0":
+			return false, true
+		default:
+			return false, false
+		}
 	default:
 		return false, false
 	}
@@ -723,6 +730,43 @@ func validationErrorFromFields(fieldErrs []FieldError) error {
 		Message:     message,
 		FieldErrors: fieldErrs,
 	})
+}
+
+func argumentValidationErrorFromFields(fieldErrs []FieldError) error {
+	return validationErrorFromFields(contextualFieldErrors(fieldErrs, "argument", func(path string) string {
+		return "<" + path + ">"
+	}))
+}
+
+func optionValidationErrorFromFields(fieldErrs []FieldError) error {
+	return validationErrorFromFields(contextualFieldErrors(fieldErrs, "option", func(path string) string {
+		return "--" + helpers.ToKebab(path)
+	}))
+}
+
+func envValidationErrorFromFields(fieldErrs []FieldError) error {
+	return validationErrorFromFields(contextualFieldErrors(fieldErrs, "environment variable", func(path string) string {
+		return path
+	}))
+}
+
+func contextualFieldErrors(fieldErrs []FieldError, noun string, label func(string) string) []FieldError {
+	next := make([]FieldError, 0, len(fieldErrs))
+	for _, fieldErr := range fieldErrs {
+		updated := fieldErr
+		name := label(fieldErr.Path)
+		if fieldErr.Received == "undefined" && fieldErr.Message == "Required" {
+			updated.Message = "missing required " + noun + " " + name
+		} else {
+			message := fieldErr.Message
+			if message == "" {
+				message = "invalid value"
+			}
+			updated.Message = "invalid value for " + noun + " " + name + ": " + message
+		}
+		next = append(next, updated)
+	}
+	return next
 }
 
 func propertySchema(schema *JSONSchema, name string) *JSONSchema {

@@ -3,27 +3,34 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/smithersai/incur/codegen"
 )
 
 func main() {
-	if len(os.Args) < 2 || os.Args[1] != "generate" {
-		fmt.Fprintln(os.Stderr, "Usage: incur generate [incur.yaml]")
-		os.Exit(2)
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout io.Writer, stderr io.Writer) int {
+	_ = stdout
+	if len(args) < 1 || args[0] != "generate" {
+		fmt.Fprintln(stderr, "Usage: incur generate [incur.yaml]")
+		return 2
 	}
 	path := "incur.yaml"
-	if len(os.Args) > 2 {
-		path = os.Args[2]
+	if len(args) > 1 {
+		path = args[1]
 	}
 	cfg, err := codegen.LoadConfig(path)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
 	if err := codegen.Generate(cfg); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
+	return 0
 }

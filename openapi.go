@@ -19,6 +19,8 @@ import (
 type OpenAPIOptions struct {
 	// Prefix is prepended to generated command names.
 	Prefix string
+	// BasePath is prepended to generated request paths.
+	BasePath string
 	// BaseURL is used when generated handlers create outbound requests.
 	BaseURL string
 }
@@ -175,6 +177,9 @@ func callOpenAPIHandler(handler http.Handler, method string, path string, ctx *C
 	}
 	for key, value := range ctx.Args {
 		path = strings.ReplaceAll(path, "{"+key+"}", url.PathEscape(fmt.Sprint(value)))
+	}
+	if opts.BasePath != "" {
+		path = "/" + strings.Trim(strings.TrimRight(opts.BasePath, "/")+"/"+strings.TrimLeft(path, "/"), "/")
 	}
 	u := path
 	if opts.BaseURL != "" {

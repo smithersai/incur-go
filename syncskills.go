@@ -71,7 +71,7 @@ func Sync(name string, commands map[string]*CommandEntry, opts SyncOptions) (*Sy
 		cwd, _ = os.Getwd()
 	}
 	depth := opts.Depth
-	if depth <= 0 {
+	if depth < 0 {
 		depth = 1
 	}
 
@@ -129,11 +129,20 @@ func Sync(name string, commands map[string]*CommandEntry, opts SyncOptions) (*Sy
 // ListSkills returns generated skills with installed status from metadata.
 func ListSkills(name string, commands map[string]*CommandEntry, opts SyncOptions) ([]ListedSkill, error) {
 	infos, groups := collectEntriesFromMap(commands, opts.RootCommand)
-	files := Split(name, infos, maxInt(1, opts.Depth), groups)
+	depth := opts.Depth
+	if depth < 0 {
+		depth = 1
+	}
+	files := Split(name, infos, depth, groups)
 	meta := readMeta(name)
 	installed := map[string]struct{}{}
-	for _, item := range meta.Names {
-		installed[item] = struct{}{}
+	for i, item := range meta.Names {
+		if i >= len(meta.Paths) {
+			continue
+		}
+		if _, err := os.Stat(meta.Paths[i]); err == nil {
+			installed[item] = struct{}{}
+		}
 	}
 	out := []ListedSkill{}
 	for _, file := range files {
@@ -220,7 +229,11 @@ func includeExternalSkills(dst string, cwd string, patterns []string) error {
 
 func metaPath(name string) string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "incur", sanitizeName(name)+".json")
+	dataHome := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
+	if dataHome == "" {
+		dataHome = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Join(dataHome, "incur", sanitizeName(name)+".json")
 }
 
 func writeMeta(name string, meta syncMeta) error {

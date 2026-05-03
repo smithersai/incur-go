@@ -5,13 +5,13 @@ import "fmt"
 // FieldError represents a single field-level validation error.
 type FieldError struct {
 	// Path is the field path that failed validation (e.g. "user.email").
-	Path string
+	Path string `json:"path"`
 	// Expected is the expected value or type.
-	Expected string
+	Expected string `json:"expected"`
 	// Received is the value that was actually received.
-	Received string
+	Received string `json:"received"`
 	// Message is a human-readable validation message.
-	Message string
+	Message string `json:"message"`
 }
 
 // IncurError is the primary CLI error type with a machine-readable code,

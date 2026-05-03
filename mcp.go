@@ -42,6 +42,10 @@ type MCPOptions struct {
 type CallToolOptions struct {
 	// Params are flat MCP tool arguments.
 	Params map[string]any
+	// EnvSchema is the CLI-level environment schema.
+	EnvSchema *JSONSchema
+	// VarsSchema is the CLI-level vars schema.
+	VarsSchema *JSONSchema
 	// Name is the root CLI name.
 	Name string
 	// Version is the CLI version.
@@ -66,6 +70,8 @@ type ToolContent struct {
 	Text string `json:"text"`
 }
 
+type progressFunc func(progress int, chunk any) error
+
 // ServeMCP serves a minimal MCP-compatible JSON-RPC stdio server.
 func ServeMCP(name, version string, commands map[string]*CommandEntry, opts MCPOptions) error {
 	reader := opts.Reader
@@ -77,6 +83,9 @@ func ServeMCP(name, version string, commands map[string]*CommandEntry, opts MCPO
 		writer = os.Stdout
 	}
 	tools := CollectTools(commands, nil)
+	if opts.Cli != nil {
+		tools = collectToolsWithMiddleware(opts.Cli.commands, nil, opts.Cli.middlewares)
+	}
 	toolMap := map[string]ToolEntry{}
 	for _, tool := range tools {
 		toolMap[tool.Name] = tool
@@ -95,6 +104,9 @@ func ServeMCP(name, version string, commands map[string]*CommandEntry, opts MCPO
 			Params  json.RawMessage `json:"params"`
 		}
 		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			continue
+		}
+		if req.ID == nil || strings.HasPrefix(req.Method, "notifications/") {
 			continue
 		}
 		var result any
@@ -123,19 +135,53 @@ func ServeMCP(name, version string, commands map[string]*CommandEntry, opts MCPO
 			var params struct {
 				Name      string         `json:"name"`
 				Arguments map[string]any `json:"arguments"`
+				Meta      struct {
+					ProgressToken any `json:"progressToken"`
+				} `json:"_meta"`
 			}
 			_ = json.Unmarshal(req.Params, &params)
 			tool, ok := toolMap[params.Name]
 			if !ok {
-				rpcErr = map[string]any{"code": -32602, "message": "unknown tool"}
+				rpcErr = map[string]any{"code": -32602, "message": "unknown tool: " + params.Name}
 				break
 			}
-			call, err := CallTool(&tool, params.Arguments, CallToolOptions{Name: name, Version: version, Middlewares: tool.Middlewares})
+			callOpts := CallToolOptions{Name: name, Version: version, Middlewares: tool.Middlewares}
+			if opts.Cli != nil {
+				callOpts.EnvSchema = opts.Cli.envSchema
+				callOpts.VarsSchema = opts.Cli.varsSchema
+			}
+			var progress progressFunc
+			if params.Meta.ProgressToken != nil {
+				progress = func(progress int, chunk any) error {
+					message, err := json.Marshal(chunk)
+					if err != nil {
+						return err
+					}
+					notification := map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "notifications/progress",
+						"params": map[string]any{
+							"progressToken": params.Meta.ProgressToken,
+							"progress":      progress,
+							"message":       string(message),
+						},
+					}
+					data, err := json.Marshal(notification)
+					if err != nil {
+						return err
+					}
+					_, err = fmt.Fprintln(writer, string(data))
+					return err
+				}
+			}
+			call, err := callTool(&tool, params.Arguments, callOpts, progress)
 			if err != nil {
 				rpcErr = map[string]any{"code": -32000, "message": err.Error()}
 				break
 			}
 			result = call
+		case "ping":
+			result = map[string]any{}
 		default:
 			rpcErr = map[string]any{"code": -32601, "message": "method not found"}
 		}
@@ -183,6 +229,10 @@ func collectToolsWithMiddleware(commands map[string]*CommandEntry, prefix []stri
 
 // CallTool executes a tool call.
 func CallTool(tool *ToolEntry, params map[string]any, opts CallToolOptions) (*ToolResult, error) {
+	return callTool(tool, params, opts, nil)
+}
+
+func callTool(tool *ToolEntry, params map[string]any, opts CallToolOptions, progress progressFunc) (*ToolResult, error) {
 	if tool == nil {
 		return nil, fmt.Errorf("nil tool")
 	}
@@ -193,6 +243,8 @@ func CallTool(tool *ToolEntry, params map[string]any, opts CallToolOptions) (*To
 	result, err := Execute(tool.Def, ExecuteOptions{
 		Mode:        ParseModeFlat,
 		Params:      params,
+		EnvSchema:   opts.EnvSchema,
+		VarsSchema:  opts.VarsSchema,
 		Middlewares: middlewares,
 		Agent:       true,
 		Command:     tool.Command,
@@ -204,21 +256,52 @@ func CallTool(tool *ToolEntry, params map[string]any, opts CallToolOptions) (*To
 		return nil, err
 	}
 	var value any
+	if result != nil && !result.OK {
+		message := "error"
+		if result.Error != nil && result.Error.Message != "" {
+			message = result.Error.Message
+		}
+		return &ToolResult{
+			Content: []ToolContent{{Type: "text", Text: message}},
+			IsError: true,
+		}, nil
+	}
 	if result != nil && result.Stream != nil {
 		chunks := []any{}
+		count := 0
 		for chunk := range result.Stream {
+			if streamResult, ok := streamResultItem(chunk); ok {
+				mergeStreamResult(result, streamResult)
+				if streamResult.OK {
+					continue
+				}
+				message := "error"
+				if streamResult.Error != nil && streamResult.Error.Message != "" {
+					message = streamResult.Error.Message
+				}
+				return &ToolResult{
+					Content: []ToolContent{{Type: "text", Text: message}},
+					IsError: true,
+				}, nil
+			}
 			chunks = append(chunks, chunk)
+			count++
+			if progress != nil {
+				if err := progress(count, chunk); err != nil {
+					return nil, err
+				}
+			}
 		}
 		value = chunks
 	} else {
 		value = resultEnvelope(result, !result.OK)
 	}
-	text, err := FormatValue(value, FormatJSON)
+	data, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
 	}
 	return &ToolResult{
-		Content: []ToolContent{{Type: "text", Text: text}},
+		Content: []ToolContent{{Type: "text", Text: string(data)}},
 		IsError: !result.OK,
 	}, nil
 }

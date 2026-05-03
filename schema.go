@@ -121,17 +121,10 @@ func Validate(schema *JSONSchema, data map[string]any) ([]FieldError, error) {
 // ConfigSchemaFromCli builds a JSON Schema for command config files.
 func ConfigSchemaFromCli(cli *Cli) map[string]any {
 	root := map[string]any{
-		"$schema": "https://json-schema.org/draft/2020-12/schema",
-		"type":    "object",
+		"type":                 "object",
+		"additionalProperties": false,
 		"properties": map[string]any{
-			"commands": map[string]any{
-				"type":                 "object",
-				"additionalProperties": true,
-			},
-			"options": map[string]any{
-				"type":                 "object",
-				"additionalProperties": true,
-			},
+			"$schema": map[string]any{"type": "string"},
 		},
 	}
 	if cli == nil {
@@ -139,38 +132,67 @@ func ConfigSchemaFromCli(cli *Cli) map[string]any {
 	}
 
 	props := root["properties"].(map[string]any)
-	if cli.rootDef != nil && cli.rootDef.OptionsSchema != nil {
-		props["options"] = schemaToMap(cli.rootDef.OptionsSchema)
+	if cli.rootOptions != nil {
+		props["options"] = schemaToMap(cli.rootOptions)
 	}
 
-	commandProps := map[string]any{}
-	for _, entry := range cli.commands {
-		collectConfigSchema(commandProps, "", entry)
-	}
-	props["commands"] = map[string]any{
-		"type":                 "object",
-		"properties":           commandProps,
-		"additionalProperties": true,
+	commandProps := configCommandProperties(cli.commands)
+	if len(commandProps) > 0 {
+		props["commands"] = map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties":           commandProps,
+		}
 	}
 	return root
 }
 
-func collectConfigSchema(out map[string]any, prefix string, entry *CommandEntry) {
-	if entry == nil {
-		return
-	}
-	name := entry.Name
-	if prefix != "" {
-		name = prefix + " " + entry.Name
-	}
-	if entry.Def != nil && entry.Def.OptionsSchema != nil {
-		out[name] = schemaToMap(entry.Def.OptionsSchema)
-	}
-	if entry.Group != nil {
-		for _, child := range entry.Group.commands {
-			collectConfigSchema(out, name, child)
+func configCommandProperties(commands map[string]*CommandEntry) map[string]any {
+	out := map[string]any{}
+	for _, name := range canonicalCommandNames(commands) {
+		entry := commands[name]
+		if entry == nil {
+			continue
+		}
+		if entry.Def != nil {
+			if entry.Def.FetchHandler != nil {
+				continue
+			}
+			out[name] = configLeafSchema(entry.Def)
+			continue
+		}
+		if entry.Group != nil {
+			children := configCommandProperties(entry.Group.commands)
+			if len(children) == 0 {
+				continue
+			}
+			out[name] = map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"properties": map[string]any{
+					"commands": map[string]any{
+						"type":                 "object",
+						"additionalProperties": false,
+						"properties":           children,
+					},
+				},
+			}
 		}
 	}
+	return out
+}
+
+func configLeafSchema(def *CommandDef) map[string]any {
+	out := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+	}
+	if def != nil && def.OptionsSchema != nil {
+		out["properties"] = map[string]any{
+			"options": schemaToMap(def.OptionsSchema),
+		}
+	}
+	return out
 }
 
 func schemaToMap(schema *JSONSchema) map[string]any {

@@ -11,6 +11,7 @@ import (
 type CommandHandler func(ctx *CommandContext) (any, error)
 
 // StreamHandler executes a streaming command.
+// Stream items may be payload values, Result terminal values, or errors.
 type StreamHandler func(ctx *CommandContext) (<-chan any, error)
 
 // Example documents a command invocation.
@@ -35,6 +36,8 @@ type CommandDef struct {
 	EnvSchema *JSONSchema
 	// OutputSchema describes returned data.
 	OutputSchema *JSONSchema
+	// Format is the command-level default output format.
+	Format Format
 	// VarsSchema describes middleware vars produced before handler execution.
 	VarsSchema *JSONSchema
 	// Alias maps option names to short aliases.
@@ -55,6 +58,8 @@ type CommandDef struct {
 	StreamHandler StreamHandler
 	// FetchHandler marks this command as a fetch gateway when set by OpenAPI/fetch integrations.
 	FetchHandler any
+	// FetchBasePath is prepended to fetch gateway request paths.
+	FetchBasePath string
 	// OutputPolicy controls when successful data is printed.
 	OutputPolicy OutputPolicy
 }
@@ -87,6 +92,10 @@ type ExecuteOptions struct {
 	Defaults any
 	// EnvSource overrides process environment values.
 	EnvSource map[string]string
+	// EnvSchema is the CLI-level environment schema available to middleware.
+	EnvSchema *JSONSchema
+	// VarsSchema is the CLI-level vars schema available to middleware and handlers.
+	VarsSchema *JSONSchema
 	// Middlewares are CLI/group-level middleware.
 	Middlewares []MiddlewareFunc
 	// Agent indicates agent-oriented output mode.
@@ -113,6 +122,8 @@ type CommandContext struct {
 	Agent bool
 	// Args are parsed positional arguments.
 	Args map[string]any
+	// Argv contains raw command tokens before schema parsing.
+	Argv []string
 	// Options are parsed named options.
 	Options map[string]any
 	// Env is parsed environment data.
@@ -129,6 +140,8 @@ type CommandContext struct {
 	Name string
 	// Version is the CLI version.
 	Version string
+	// Vars holds middleware-scoped variables.
+	Vars map[string]any
 
 	middleware *Context
 }
@@ -180,9 +193,23 @@ func Execute(cmd *CommandDef, opts ExecuteOptions) (*Result, error) {
 		})), nil
 	}
 
-	parsed, err := parseCommandInput(cmd, opts)
+	cliEnv, err := ParseEnv(opts.EnvSchema, opts.EnvSource)
 	if err != nil {
 		return resultFromError(err), nil
+	}
+
+	vars, err := parseVars(opts.VarsSchema, opts.Vars)
+	if err != nil {
+		return resultFromError(err), nil
+	}
+
+	parsed := ParseResult{Args: map[string]any{}, Options: map[string]any{}}
+	if cmd.FetchHandler == nil {
+		var err error
+		parsed, err = parseCommandInput(cmd, opts)
+		if err != nil {
+			return resultFromError(err), nil
+		}
 	}
 
 	env, err := ParseEnv(cmd.EnvSchema, opts.EnvSource)
@@ -194,16 +221,18 @@ func Execute(cmd *CommandDef, opts ExecuteOptions) (*Result, error) {
 		Agent:          opts.Agent,
 		Command:        firstNonEmpty(opts.Command, cmd.Name),
 		DisplayName:    opts.DisplayName,
-		Env:            env,
+		Env:            cliEnv,
 		Format:         opts.Format,
 		FormatExplicit: opts.FormatExplicit,
 		Name:           opts.Name,
+		Vars:           vars,
 		Version:        opts.Version,
-		vars:           cloneMap(opts.Vars),
+		vars:           vars,
 	}
 	cmdCtx := &CommandContext{
 		Agent:          opts.Agent,
 		Args:           parsed.Args,
+		Argv:           append([]string{}, opts.Argv...),
 		Options:        parsed.Options,
 		Env:            env,
 		Command:        mwCtx.Command,
@@ -211,6 +240,7 @@ func Execute(cmd *CommandDef, opts ExecuteOptions) (*Result, error) {
 		Format:         opts.Format,
 		FormatExplicit: opts.FormatExplicit,
 		Name:           opts.Name,
+		Vars:           vars,
 		Version:        opts.Version,
 		middleware:     mwCtx,
 	}
@@ -245,6 +275,18 @@ func Execute(cmd *CommandDef, opts ExecuteOptions) (*Result, error) {
 	return result, nil
 }
 
+func parseVars(schema *JSONSchema, values map[string]any) (map[string]any, error) {
+	raw := cloneMap(values)
+	if schema == nil {
+		return raw, nil
+	}
+	parsed, fieldErrs := validateObject(schema, raw, "")
+	if len(fieldErrs) > 0 {
+		return nil, validationErrorFromFields(fieldErrs)
+	}
+	return parsed, nil
+}
+
 func executeStream(cmd *CommandDef, cmdCtx *CommandContext, mwCtx *Context, middlewares []MiddlewareFunc) (*Result, error) {
 	ready := make(chan struct{})
 	done := make(chan struct{})
@@ -261,7 +303,7 @@ func executeStream(cmd *CommandDef, cmdCtx *CommandContext, mwCtx *Context, midd
 		}
 
 		out := make(chan any)
-		result = &Result{OK: true, Stream: out}
+		result = &Result{OK: true, Stream: out, done: errCh}
 		close(ready)
 		go func() {
 			defer close(out)
@@ -300,6 +342,9 @@ func executeStream(cmd *CommandDef, cmdCtx *CommandContext, mwCtx *Context, midd
 }
 
 func runCommandHandler(cmd *CommandDef, ctx *CommandContext) (any, error) {
+	if cmd.FetchHandler != nil {
+		return runFetchCommand(cmd, ctx)
+	}
 	if cmd.Handler == nil {
 		return map[string]any{}, nil
 	}
@@ -357,7 +402,7 @@ func parseStructured(cmd *CommandDef, rawArgs map[string]any, rawOptions map[str
 		var fieldErrs []FieldError
 		args, fieldErrs = validateObject(cmd.ArgsSchema, rawArgs, "")
 		if len(fieldErrs) > 0 {
-			return ParseResult{}, validationErrorFromFields(fieldErrs)
+			return ParseResult{}, argumentValidationErrorFromFields(fieldErrs)
 		}
 	}
 
@@ -384,7 +429,7 @@ func parseStructured(cmd *CommandDef, rawArgs map[string]any, rawOptions map[str
 		var fieldErrs []FieldError
 		options, fieldErrs = validateObject(cmd.OptionsSchema, merged, "")
 		if len(fieldErrs) > 0 {
-			return ParseResult{}, validationErrorFromFields(fieldErrs)
+			return ParseResult{}, optionValidationErrorFromFields(fieldErrs)
 		}
 	}
 
@@ -485,7 +530,7 @@ func resultFromError(err error) *Result {
 	return &Result{
 		OK: false,
 		Error: &CommandError{
-			Code:    "INTERNAL_ERROR",
+			Code:    "UNKNOWN",
 			Message: err.Error(),
 		},
 	}
@@ -504,7 +549,7 @@ func resultEnvelope(result *Result, full bool) any {
 			envelope["data"] = result.Data
 		}
 	} else if result.Error != nil {
-		envelope["error"] = result.Error
+		envelope["error"] = commandErrorEnvelope(result.Error)
 		if result.Data != nil {
 			envelope["data"] = result.Data
 		}
@@ -513,6 +558,20 @@ func resultEnvelope(result *Result, full bool) any {
 		envelope["cta"] = result.CTA
 	}
 	return envelope
+}
+
+func commandErrorEnvelope(err *CommandError) map[string]any {
+	if err == nil {
+		return nil
+	}
+	out := map[string]any{
+		"code":    err.Code,
+		"message": err.Message,
+	}
+	if err.Retryable {
+		out["retryable"] = true
+	}
+	return out
 }
 
 func firstNonEmpty(values ...string) string {

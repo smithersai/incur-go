@@ -33,6 +33,8 @@ type RootHelpOptions struct {
 	Root bool
 	// RootCommand is an optional root command.
 	RootCommand *CommandDef
+	// EnvSource provides current env values for root command display.
+	EnvSource map[string]string
 	// HideGlobalOptions hides global flags.
 	HideGlobalOptions bool
 }
@@ -73,7 +75,85 @@ type CommandHelpOptions struct {
 
 // FormatRoot formats root or group help text.
 func FormatRoot(name string, opts RootHelpOptions) string {
-	lines := []string{headerLine(name, opts.Description, opts.Version), ""}
+	description := opts.Description
+	if description == "" && opts.RootCommand != nil {
+		description = opts.RootCommand.Description
+	}
+	lines := []string{headerLine(name, description, opts.Version), ""}
+	if opts.RootCommand != nil {
+		commandOptions := opts.RootCommand.OptionsSchema
+		commandAlias := opts.RootCommand.Alias
+		if opts.RootCommand.FetchHandler != nil && commandOptions == nil {
+			commandOptions = fetchOptionsSchema()
+			commandAlias = fetchOptionAliases()
+		}
+		usage := opts.RootCommand.Usage
+		if usage == "" {
+			usage = usageLine(name, opts.RootCommand.ArgsSchema)
+			if commandOptions != nil && len(commandOptions.Properties) > 0 {
+				usage += " [options]"
+			}
+			if len(opts.Commands) > 0 {
+				usage += " | <command>"
+			}
+		}
+		lines = append(lines, "Usage: "+usage)
+
+		if len(opts.Aliases) > 0 {
+			lines = append(lines, "Aliases: "+strings.Join(opts.Aliases, ", "))
+		}
+		if opts.RootCommand.ArgsSchema != nil && len(opts.RootCommand.ArgsSchema.Properties) > 0 {
+			lines = append(lines, "", "Arguments:")
+			lines = append(lines, argumentRows(opts.RootCommand.ArgsSchema)...)
+		}
+		if commandOptions != nil && len(commandOptions.Properties) > 0 {
+			lines = append(lines, "", "Options:")
+			lines = append(lines, optionRows(commandOptions, commandAlias)...)
+		}
+		if len(opts.RootCommand.Examples) > 0 {
+			lines = append(lines, "", "Examples:")
+			width := 0
+			for _, example := range opts.RootCommand.Examples {
+				cmd := name
+				if example.Command != "" {
+					cmd += " " + example.Command
+				}
+				if len(cmd) > width {
+					width = len(cmd)
+				}
+			}
+			for _, example := range opts.RootCommand.Examples {
+				cmd := name
+				if example.Command != "" {
+					cmd += " " + example.Command
+				}
+				if example.Description != "" {
+					lines = append(lines, fmt.Sprintf("  %-*s  # %s", width, cmd, example.Description))
+				} else {
+					lines = append(lines, "  "+cmd)
+				}
+			}
+		}
+		if opts.RootCommand.Hint != "" {
+			lines = append(lines, "", opts.RootCommand.Hint)
+		}
+		if len(opts.Commands) > 0 {
+			lines = append(lines, "", "Commands:")
+			lines = append(lines, commandRows(opts.Commands)...)
+		}
+		if opts.Root {
+			lines = append(lines, integrationRows()...)
+		}
+		if !opts.HideGlobalOptions {
+			lines = append(lines, globalOptionRows(opts.Root, opts.ConfigFlag)...)
+		}
+		if opts.RootCommand.EnvSchema != nil && len(opts.RootCommand.EnvSchema.Properties) > 0 {
+			lines = append(lines, "", "Environment Variables:")
+			lines = append(lines, envRows(opts.RootCommand.EnvSchema, opts.EnvSource)...)
+		}
+		return strings.TrimRight(strings.Join(lines, "\n"), "\n")
+	}
+
 	lines = append(lines, "Usage: "+name+" <command>")
 
 	if len(opts.Aliases) > 0 {
@@ -83,22 +163,6 @@ func FormatRoot(name string, opts RootHelpOptions) string {
 		lines = append(lines, "", "Commands:")
 		lines = append(lines, commandRows(opts.Commands)...)
 	}
-
-	if opts.RootCommand != nil {
-		cmd := FormatCommand(name, CommandHelpOptions{
-			Description:       opts.RootCommand.Description,
-			Version:           opts.Version,
-			Args:              opts.RootCommand.ArgsSchema,
-			Env:               opts.RootCommand.EnvSchema,
-			Options:           opts.RootCommand.OptionsSchema,
-			Alias:             opts.RootCommand.Alias,
-			Hint:              opts.RootCommand.Hint,
-			Examples:          opts.RootCommand.Examples,
-			HideGlobalOptions: true,
-		})
-		lines = append(lines, "", strings.TrimSpace(cmd))
-	}
-
 	if opts.Root {
 		lines = append(lines, integrationRows()...)
 	}

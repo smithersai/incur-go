@@ -19,6 +19,8 @@ type Context struct {
 	Name string
 	// Version is the CLI version string.
 	Version string
+	// Vars holds middleware-scoped variables.
+	Vars map[string]any
 
 	vars   map[string]any
 	result *Result
@@ -30,19 +32,19 @@ type MiddlewareFunc func(ctx *Context, next func() error) error
 // CTABlock represents suggested follow-up commands for a result.
 type CTABlock struct {
 	// Commands is a list of suggested commands.
-	Commands []any
+	Commands []any `json:"commands"`
 	// Description is an optional human-readable CTA label.
-	Description string
+	Description string `json:"description,omitempty"`
 }
 
 // CommandError is the structured error envelope for command results.
 type CommandError struct {
 	// Code is a machine-readable error code.
-	Code string
+	Code string `json:"code"`
 	// Message is a human-readable error message.
-	Message string
+	Message string `json:"message"`
 	// Retryable indicates whether retrying may succeed.
-	Retryable bool
+	Retryable bool `json:"retryable,omitempty"`
 }
 
 // Result is the normalized output shape used by command execution.
@@ -59,6 +61,8 @@ type Result struct {
 	Stream <-chan any
 	// ExitCode is an optional process exit override for error results.
 	ExitCode int
+	// done receives a middleware completion error for streaming results.
+	done <-chan error
 }
 
 // ErrorOpts configures a middleware error result.
@@ -123,17 +127,29 @@ func ComposeMiddlewareWithContext(ctx *Context, middlewares []MiddlewareFunc, fi
 // Set stores a middleware-scoped variable for downstream handlers.
 func (ctx *Context) Set(key string, value any) {
 	if ctx.vars == nil {
-		ctx.vars = map[string]any{}
+		if ctx.Vars != nil {
+			ctx.vars = ctx.Vars
+		} else {
+			ctx.vars = map[string]any{}
+		}
+	}
+	if ctx.Vars == nil {
+		ctx.Vars = ctx.vars
 	}
 	ctx.vars[key] = value
+	ctx.Vars[key] = value
 }
 
 // Get returns a middleware-scoped variable set by upstream handlers.
 func (ctx *Context) Get(key string) any {
-	if ctx.vars == nil {
+	vars := ctx.vars
+	if vars == nil {
+		vars = ctx.Vars
+	}
+	if vars == nil {
 		return nil
 	}
-	return ctx.vars[key]
+	return vars[key]
 }
 
 // Error creates and stores an error result that can short-circuit middleware.

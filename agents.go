@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -243,6 +244,7 @@ func discoverSkills(rootDir string) []discoveredSkill {
 		out = append(out, discoveredSkill{name: sanitizeName(name), dir: path, root: path == rootDir})
 		return filepath.SkipDir
 	})
+	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out
 }
 

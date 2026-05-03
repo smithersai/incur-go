@@ -52,6 +52,15 @@ func FormatValue(value any, format Format) (string, error) {
 		}
 		return string(data), nil
 	case FormatJSON:
+		if s, ok := value.(string); ok {
+			trimmed := strings.TrimSpace(s)
+			if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+				var parsed any
+				if err := json.Unmarshal([]byte(s), &parsed); err == nil {
+					value = parsed
+				}
+			}
+		}
 		data, err := json.MarshalIndent(value, "", "  ")
 		if err != nil {
 			return "", fmt.Errorf("format json: %w", err)

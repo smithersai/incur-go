@@ -8,6 +8,10 @@ import (
 )
 
 func main() {
+	_ = newCLI().Serve(os.Args[1:])
+}
+
+func newCLI() *incur.Cli {
 	cli := incur.New("hello",
 		incur.WithDescription("Example incur-go CLI"),
 		incur.WithVersion("0.1.0"),
@@ -35,5 +39,5 @@ func main() {
 			return map[string]any{"message": message}, nil
 		},
 	})
-	_ = cli.Serve(os.Args[1:])
+	return cli
 }

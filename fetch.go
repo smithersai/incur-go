@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // FetchInput is a curl-style request description.
@@ -151,6 +152,105 @@ func BuildRequest(input *FetchInput) (*http.Request, error) {
 	return req, nil
 }
 
+func runFetchCommand(cmd *CommandDef, ctx *CommandContext) (any, error) {
+	input, err := ParseArgv(ctx.Argv)
+	if err != nil {
+		return nil, err
+	}
+	if cmd.FetchBasePath != "" && !strings.HasPrefix(input.Path, "http://") && !strings.HasPrefix(input.Path, "https://") {
+		input.Path = "/" + strings.Trim(strings.TrimRight(cmd.FetchBasePath, "/")+"/"+strings.TrimLeft(input.Path, "/"), "/")
+	}
+	req, err := BuildRequest(input)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := callFetchCommandHandler(cmd.FetchHandler, req)
+	if err != nil {
+		return nil, err
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("fetch handler returned nil response")
+	}
+	if IsStreamingResponse(resp) && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		stream, err := ParseStreamingResponse(resp)
+		if err != nil {
+			return nil, err
+		}
+		return &Result{OK: true, Stream: stream}, nil
+	}
+	output, err := ParseResponse(resp)
+	if err != nil {
+		return nil, err
+	}
+	if output != nil && !output.OK {
+		return ctx.Error(ErrorOpts{
+			Code:    fmt.Sprintf("HTTP_%d", output.Status),
+			Message: fetchErrorMessage(output),
+		}), nil
+	}
+	if output == nil {
+		return nil, nil
+	}
+	return output.Data, nil
+}
+
+func callFetchCommandHandler(handler any, req *http.Request) (*http.Response, error) {
+	switch h := handler.(type) {
+	case http.Handler:
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Result(), nil
+	case func(http.ResponseWriter, *http.Request):
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		return rec.Result(), nil
+	case func(*http.Request) (*http.Response, error):
+		return h(req)
+	case func(*http.Request) *http.Response:
+		return h(req), nil
+	default:
+		return nil, fmt.Errorf("unsupported fetch handler %T", handler)
+	}
+}
+
+func fetchErrorMessage(output *FetchOutput) string {
+	if output == nil {
+		return "HTTP request failed"
+	}
+	if m, ok := output.Data.(map[string]any); ok {
+		for _, key := range []string{"message", "error"} {
+			if value, ok := m[key].(string); ok && value != "" {
+				return value
+			}
+		}
+	}
+	if text, ok := output.Data.(string); ok && strings.TrimSpace(text) != "" {
+		return text
+	}
+	return fmt.Sprintf("HTTP %d", output.Status)
+}
+
+func fetchOptionsSchema() *JSONSchema {
+	return &JSONSchema{
+		Type:   "object",
+		XOrder: []string{"method", "header", "body", "data"},
+		Properties: map[string]*JSONSchema{
+			"method": {Type: "string", Description: "HTTP method"},
+			"header": {Type: "string", Description: "Request header in 'Name: value' form"},
+			"body":   {Type: "string", Description: "Request body"},
+			"data":   {Type: "string", Description: "Request body"},
+		},
+	}
+}
+
+func fetchOptionAliases() map[string]string {
+	return map[string]string{
+		"method": "X",
+		"header": "H",
+		"data":   "d",
+	}
+}
+
 // ParseResponse parses an HTTP response body as JSON when possible.
 func ParseResponse(resp *http.Response) (*FetchOutput, error) {
 	if resp == nil {
@@ -213,10 +313,14 @@ func ParseStreamingResponse(resp *http.Response) (<-chan any, error) {
 // Handler returns an HTTP handler for the command tree.
 func (c *Cli) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c.handleWellKnownSkills(w, r) {
+			return
+		}
 		if isMCPHTTPRequest(r) {
 			c.handleMCPHTTP(w, r)
 			return
 		}
+		start := time.Now()
 		path := strings.Trim(r.URL.Path, "/")
 		tokens := []string{}
 		if path != "" {
@@ -224,7 +328,23 @@ func (c *Cli) Handler() http.Handler {
 		}
 		resolved := c.resolve(tokens)
 		if resolved.entry == nil || resolved.entry.Def == nil {
-			http.NotFound(w, r)
+			command := "/"
+			message := "No root command defined."
+			if resolved.errorToken != "" {
+				command = resolved.errorToken
+				parent := c.name
+				if len(resolved.path) > 0 {
+					parent += " " + strings.Join(resolved.path, " ")
+				}
+				message = fmt.Sprintf("'%s' is not a command for '%s'.", resolved.errorToken, parent)
+				if resolved.group != nil {
+					if suggestion := suggestCommand(resolved.errorToken, canonicalCommandNames(resolved.group.commands)); suggestion != "" {
+						message += fmt.Sprintf(" Did you mean '%s'?", suggestion)
+					}
+				}
+			}
+			result := &Result{OK: false, Error: &CommandError{Code: "COMMAND_NOT_FOUND", Message: message}}
+			writeJSON(w, http.StatusNotFound, httpEnvelope(result, command, time.Since(start), c.name))
 			return
 		}
 
@@ -252,26 +372,29 @@ func (c *Cli) Handler() http.Handler {
 			}
 		}
 
+		command := c.httpCommandName(resolved)
 		result, err := Execute(resolved.entry.Def, ExecuteOptions{
 			Mode:        ParseModeSplit,
 			Args:        resolved.rest,
 			Options:     options,
+			EnvSchema:   c.envSchema,
+			VarsSchema:  c.varsSchema,
 			Middlewares: resolved.middlewares,
 			Agent:       true,
-			Command:     strings.Join(resolved.path, " "),
+			Command:     command,
+			DisplayName: c.name,
 			Name:        c.name,
 			Version:     c.version,
 			Format:      string(FormatJSON),
 		})
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, resultEnvelope(resultFromError(err), true))
+			result = resultFromError(err)
+		}
+		if result != nil && result.Stream != nil {
+			writeNDJSONStream(w, result, command)
 			return
 		}
-		status := http.StatusOK
-		if result != nil && !result.OK {
-			status = http.StatusBadRequest
-		}
-		writeJSON(w, status, resultEnvelope(result, true))
+		writeJSON(w, httpStatus(result), httpEnvelope(result, command, time.Since(start), c.name))
 	})
 }
 
@@ -287,6 +410,148 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.WriteHeader(status)
 	data, _ := json.MarshalIndent(value, "", "  ")
 	_, _ = w.Write(data)
+}
+
+func (c *Cli) handleWellKnownSkills(w http.ResponseWriter, r *http.Request) bool {
+	path := strings.Trim(r.URL.Path, "/")
+	segments := []string{}
+	if path != "" {
+		segments = strings.Split(path, "/")
+	}
+	if len(segments) < 2 || segments[0] != ".well-known" || segments[1] != "skills" {
+		return false
+	}
+	if r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return true
+	}
+
+	files := c.wellKnownSkillFiles()
+	if len(segments) == 3 && segments[2] == "index.json" {
+		items := []map[string]any{}
+		for _, file := range files {
+			items = append(items, map[string]any{
+				"name":        wellKnownSkillName(file),
+				"description": file.Description,
+				"files":       []string{"SKILL.md"},
+			})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		w.WriteHeader(http.StatusOK)
+		data, _ := json.MarshalIndent(map[string]any{"skills": items}, "", "  ")
+		_, _ = w.Write(data)
+		return true
+	}
+
+	if len(segments) == 4 && segments[3] == "SKILL.md" {
+		for _, file := range files {
+			if wellKnownSkillName(file) != segments[2] {
+				continue
+			}
+			w.Header().Set("Content-Type", "text/markdown")
+			w.Header().Set("Cache-Control", "public, max-age=300")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(file.Content))
+			return true
+		}
+	}
+
+	http.NotFound(w, r)
+	return true
+}
+
+func (c *Cli) wellKnownSkillFiles() []SkillFile {
+	opts := c.syncOptionsForBuiltin(nil, nil)
+	infos, groups := collectEntriesFromMap(c.commands, opts.RootCommand)
+	if opts.Description != "" {
+		groups[c.name] = opts.Description
+	}
+	return Split(c.name, infos, opts.Depth, groups)
+}
+
+func wellKnownSkillName(file SkillFile) string {
+	if file.Dir != "" {
+		return file.Dir
+	}
+	return file.Name
+}
+
+func (c *Cli) httpCommandName(resolved resolvedCommand) string {
+	if len(resolved.path) == 0 && resolved.entry != nil && resolved.entry.Def == c.rootDef {
+		return c.name
+	}
+	return strings.Join(resolved.path, " ")
+}
+
+func httpEnvelope(result *Result, command string, duration time.Duration, displayName string) map[string]any {
+	envelope := map[string]any{
+		"ok": result != nil && result.OK,
+		"meta": map[string]any{
+			"command":  command,
+			"duration": formatDuration(duration),
+		},
+	}
+	if result == nil {
+		return envelope
+	}
+	meta := envelope["meta"].(map[string]any)
+	if cta := formatCTA(result.CTA, displayName); cta != nil {
+		meta["cta"] = cta
+	}
+	if result.OK {
+		if result.Data != nil {
+			envelope["data"] = result.Data
+		}
+		return envelope
+	}
+	if result.Error != nil {
+		envelope["error"] = result.Error
+	}
+	if result.Data != nil {
+		envelope["data"] = result.Data
+	}
+	return envelope
+}
+
+func httpStatus(result *Result) int {
+	if result == nil || result.OK {
+		return http.StatusOK
+	}
+	if result.Error == nil {
+		return http.StatusInternalServerError
+	}
+	switch result.Error.Code {
+	case "COMMAND_NOT_FOUND":
+		return http.StatusNotFound
+	case "VALIDATION_ERROR", "PARSE_ERROR":
+		return http.StatusBadRequest
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+func writeNDJSONStream(w http.ResponseWriter, result *Result, command string) {
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	enc := json.NewEncoder(w)
+	for item := range result.Stream {
+		if streamResult, ok := streamResultItem(item); ok {
+			mergeStreamResult(result, streamResult)
+			if streamResult.OK {
+				continue
+			}
+			errorBody := map[string]any{
+				"type":  "error",
+				"ok":    false,
+				"error": streamResult.Error,
+			}
+			_ = enc.Encode(errorBody)
+			return
+		}
+		_ = enc.Encode(map[string]any{"type": "chunk", "data": item})
+	}
+	_ = enc.Encode(map[string]any{"type": "done", "ok": true, "meta": map[string]any{"command": command}})
 }
 
 func isMCPHTTPRequest(r *http.Request) bool {
@@ -314,16 +579,21 @@ func (c *Cli) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if req.ID == nil || strings.HasPrefix(req.Method, "notifications/") {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
 	resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
 	switch req.Method {
 	case "initialize":
+		w.Header().Set("mcp-session-id", "incur-session")
 		resp["result"] = map[string]any{
 			"protocolVersion": "2024-11-05",
 			"serverInfo":      map[string]any{"name": c.name, "version": c.version},
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 		}
 	case "tools/list":
-		tools := CollectTools(c.commands, nil)
+		tools := collectToolsWithMiddleware(c.commands, nil, c.middlewares)
 		items := []map[string]any{}
 		for _, tool := range tools {
 			items = append(items, map[string]any{
@@ -340,7 +610,7 @@ func (c *Cli) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.Unmarshal(req.Params, &params)
 		var found *ToolEntry
-		for _, tool := range CollectTools(c.commands, nil) {
+		for _, tool := range collectToolsWithMiddleware(c.commands, nil, c.middlewares) {
 			if tool.Name == params.Name {
 				copied := tool
 				found = &copied
@@ -352,12 +622,20 @@ func (c *Cli) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, resp)
 			return
 		}
-		result, err := CallTool(found, params.Arguments, CallToolOptions{Name: c.name, Version: c.version})
+		result, err := CallTool(found, params.Arguments, CallToolOptions{
+			Name:        c.name,
+			Version:     c.version,
+			Middlewares: found.Middlewares,
+			EnvSchema:   c.envSchema,
+			VarsSchema:  c.varsSchema,
+		})
 		if err != nil {
 			resp["error"] = map[string]any{"code": -32000, "message": err.Error()}
 		} else {
 			resp["result"] = result
 		}
+	case "ping":
+		resp["result"] = map[string]any{}
 	default:
 		resp["error"] = map[string]any{"code": -32601, "message": "method not found"}
 	}
