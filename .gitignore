@@ -1,5 +1,6 @@
 coverage
 .gomodcache/
+.gotmp/
 /incur
 *.test
 *.out
