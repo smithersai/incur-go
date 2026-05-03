@@ -453,6 +453,15 @@ func coerceToSchema(value any, schema *JSONSchema, mode coerceMode) any {
 		return value
 	}
 
+	if len(schema.AnyOf) > 0 {
+		for _, branch := range schema.AnyOf {
+			coerced := coerceToSchema(value, branch, mode)
+			if _, errs := validateValue(branch, coerced, ""); len(errs) == 0 {
+				return coerced
+			}
+		}
+	}
+
 	if hasType(schema, "array") {
 		values, ok := asSlice(value)
 		if !ok {
@@ -591,6 +600,24 @@ func validateObject(schema *JSONSchema, input map[string]any, path string) (map[
 		required[name] = struct{}{}
 	}
 
+	if additionalPropertiesDisallowed(schema) {
+		for _, name := range sortedKeys(input) {
+			if _, ok := schema.Properties[name]; ok {
+				continue
+			}
+			fieldPath := name
+			if path != "" {
+				fieldPath = path + "." + name
+			}
+			errs = append(errs, FieldError{
+				Path:     fieldPath,
+				Expected: "no additional properties",
+				Received: receivedType(input[name]),
+				Message:  "Unrecognized key",
+			})
+		}
+	}
+
 	for _, name := range orderedPropertyKeys(schema) {
 		field := propertySchema(schema, name)
 		value, ok := input[name]
@@ -631,7 +658,7 @@ func validateValue(schema *JSONSchema, value any, path string) (any, []FieldErro
 		return value, nil
 	}
 
-	types := schemaTypes(schema)
+	types := directSchemaTypes(schema)
 	if len(types) > 0 && !matchesAnyType(value, types) {
 		received := receivedType(value)
 		expected := strings.Join(types, " | ")
@@ -674,7 +701,15 @@ func validateValue(schema *JSONSchema, value any, path string) (any, []FieldErro
 		}
 	}
 
-	if hasType(schema, "array") {
+	if len(schema.AnyOf) > 0 {
+		validated, fieldErrs := validateAnyOf(schema, value, path)
+		if len(fieldErrs) > 0 {
+			return nil, fieldErrs
+		}
+		value = validated
+	}
+
+	if directHasType(schema, "array") {
 		values, ok := asSlice(value)
 		if !ok {
 			return value, nil
@@ -704,7 +739,7 @@ func validateValue(schema *JSONSchema, value any, path string) (any, []FieldErro
 		return out, nil
 	}
 
-	if hasType(schema, "object") {
+	if directHasType(schema, "object") {
 		m, ok := value.(map[string]any)
 		if !ok {
 			return value, nil
@@ -713,6 +748,31 @@ func validateValue(schema *JSONSchema, value any, path string) (any, []FieldErro
 	}
 
 	return value, nil
+}
+
+func additionalPropertiesDisallowed(schema *JSONSchema) bool {
+	value, ok := schema.AdditionalProperties.(bool)
+	return ok && !value
+}
+
+func validateAnyOf(schema *JSONSchema, value any, path string) (any, []FieldError) {
+	for _, branch := range schema.AnyOf {
+		validated, errs := validateValue(branch, value, path)
+		if len(errs) == 0 {
+			return validated, nil
+		}
+	}
+
+	expected := expectedType(schema)
+	if expected == "" {
+		expected = "anyOf"
+	}
+	return nil, []FieldError{{
+		Path:     path,
+		Expected: expected,
+		Received: receivedType(value),
+		Message:  "Value must match at least one schema",
+	}}
 }
 
 func validationErrorFromFields(fieldErrs []FieldError) error {
@@ -856,6 +916,30 @@ func schemaTypes(schema *JSONSchema) []string {
 		return nil
 	}
 
+	types := directSchemaTypes(schema)
+	typeSet := map[string]struct{}{}
+	for _, name := range types {
+		typeSet[name] = struct{}{}
+	}
+	for _, branch := range schema.AnyOf {
+		for _, name := range schemaTypes(branch) {
+			typeSet[name] = struct{}{}
+		}
+	}
+
+	out := make([]string, 0, len(typeSet))
+	for name := range typeSet {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func directSchemaTypes(schema *JSONSchema) []string {
+	if schema == nil {
+		return nil
+	}
+
 	typeSet := map[string]struct{}{}
 	addType := func(name string) {
 		if name == "" {
@@ -880,12 +964,6 @@ func schemaTypes(schema *JSONSchema) []string {
 		}
 	}
 
-	for _, branch := range schema.AnyOf {
-		for _, name := range schemaTypes(branch) {
-			addType(name)
-		}
-	}
-
 	if len(typeSet) == 0 {
 		if len(schema.Properties) > 0 {
 			addType("object")
@@ -905,6 +983,15 @@ func schemaTypes(schema *JSONSchema) []string {
 
 func hasType(schema *JSONSchema, target string) bool {
 	for _, name := range schemaTypes(schema) {
+		if name == target {
+			return true
+		}
+	}
+	return false
+}
+
+func directHasType(schema *JSONSchema, target string) bool {
+	for _, name := range directSchemaTypes(schema) {
 		if name == target {
 			return true
 		}

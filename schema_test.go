@@ -47,6 +47,59 @@ func TestSchema_ParseIntrospectValidate(t *testing.T) {
 	}
 }
 
+func TestSchemaValidate_JSONSchemaConstraints(t *testing.T) {
+	t.Run("nil schema type helpers are safe", func(t *testing.T) {
+		var schema *JSONSchema
+		if schema.IsBooleanField("missing") {
+			t.Fatal("IsBooleanField() = true, want false")
+		}
+		if hasType(nil, "string") {
+			t.Fatal("hasType(nil) = true, want false")
+		}
+		if types := schemaTypes(nil); len(types) != 0 {
+			t.Fatalf("schemaTypes(nil) = %#v, want empty", types)
+		}
+	})
+
+	t.Run("additional properties false rejects unknown keys", func(t *testing.T) {
+		schema := &JSONSchema{
+			Type: "object",
+			Properties: map[string]*JSONSchema{
+				"name": {Type: "string"},
+			},
+			AdditionalProperties: false,
+		}
+		fieldErrs, err := Validate(schema, map[string]any{"name": "Ada", "extra": true})
+		if err == nil {
+			t.Fatal("Validate() error = nil, want validation error")
+		}
+		if len(fieldErrs) != 1 || fieldErrs[0].Path != "extra" || fieldErrs[0].Message != "Unrecognized key" {
+			t.Fatalf("fieldErrs = %#v", fieldErrs)
+		}
+	})
+
+	t.Run("anyOf enforces branch constraints", func(t *testing.T) {
+		schema := &JSONSchema{AnyOf: []*JSONSchema{
+			{Const: "open"},
+			{Const: "closed"},
+		}}
+		wrapper := &JSONSchema{
+			Type:       "object",
+			Properties: map[string]*JSONSchema{"state": schema},
+		}
+		if _, err := Validate(wrapper, map[string]any{"state": "open"}); err != nil {
+			t.Fatalf("Validate(valid anyOf) error = %v", err)
+		}
+		fieldErrs, err := Validate(wrapper, map[string]any{"state": "pending"})
+		if err == nil {
+			t.Fatal("Validate(invalid anyOf) error = nil, want validation error")
+		}
+		if len(fieldErrs) != 1 || fieldErrs[0].Path != "state" || fieldErrs[0].Expected != "anyOf" {
+			t.Fatalf("fieldErrs = %#v", fieldErrs)
+		}
+	})
+}
+
 func TestSchemaToMapParity(t *testing.T) {
 	t.Run("converts scalar schemas", func(t *testing.T) {
 		cases := []struct {

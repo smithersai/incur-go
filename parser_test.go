@@ -260,6 +260,41 @@ func TestParse_Success(t *testing.T) {
 	}
 }
 
+func TestParse_AnyOfCoercionChoosesMatchingBranch(t *testing.T) {
+	schema := &JSONSchema{
+		Type: "object",
+		Properties: map[string]*JSONSchema{
+			"value": {
+				AnyOf: []*JSONSchema{
+					{Type: "string", Const: "1"},
+					{Type: "integer", Const: 2},
+				},
+			},
+		},
+	}
+
+	tests := []struct {
+		name string
+		argv []string
+		want any
+	}{
+		{name: "string const branch", argv: []string{"--value", "1"}, want: "1"},
+		{name: "integer const branch", argv: []string{"--value", "2"}, want: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Parse(tt.argv, ParseOptions{Options: schema})
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			if !reflect.DeepEqual(got.Options["value"], tt.want) {
+				t.Fatalf("value = %#v, want %#v", got.Options["value"], tt.want)
+			}
+		})
+	}
+}
+
 func TestParse_Errors(t *testing.T) {
 	tests := []struct {
 		name        string
