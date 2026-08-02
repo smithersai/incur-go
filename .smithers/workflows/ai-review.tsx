@@ -19,21 +19,19 @@ const policyProxyUrl =
 const checkRunName = "smithers / ai-review";
 const checkRunTitle = "AI Code Review";
 
-const inputSchema = z
-  .object({
-    event: z.record(z.string(), z.any()).nullable().default(null),
-    repository: z.record(z.string(), z.any()).nullable().default(null),
-    pullRequest: z.record(z.string(), z.any()).nullable().default(null),
-    owner: z.string().nullable().default(null),
-    repo: z.string().nullable().default(null),
-    pullRequestNumber: z.number().int().positive().nullable().default(null),
-    installationId: z.number().int().positive().nullable().default(null),
-    headSha: z.string().nullable().default(null),
-    baseSha: z.string().nullable().default(null),
-    maxFiles: z.number().int().min(1).max(200).default(120),
-    maxChangedLines: z.number().int().min(50).max(5000).default(500),
-  })
-  .passthrough();
+const inputSchema = z.looseObject({
+  event: z.record(z.string(), z.any()).nullable().default(null),
+  repository: z.record(z.string(), z.any()).nullable().default(null),
+  pullRequest: z.record(z.string(), z.any()).nullable().default(null),
+  owner: z.string().nullable().default(null),
+  repo: z.string().nullable().default(null),
+  pullRequestNumber: z.number().int().positive().nullable().default(null),
+  installationId: z.number().int().positive().nullable().default(null),
+  headSha: z.string().nullable().default(null),
+  baseSha: z.string().nullable().default(null),
+  maxFiles: z.number().int().min(1).max(200).default(120),
+  maxChangedLines: z.number().int().min(50).max(5000).default(500),
+});
 
 const lineSpanSchema = z.object({
   start: z.number().int().positive(),

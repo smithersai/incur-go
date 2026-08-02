@@ -5,14 +5,14 @@ import { createSmithers } from "smthrs";
 import { z } from "zod/v4";
 import { agents } from "../agents";
 
-const ticketsCreateOutputSchema = z.object({
+const ticketsCreateOutputSchema = z.looseObject({
   summary: z.string(),
   tickets: z.array(z.object({
     title: z.string(),
     description: z.string(),
     acceptanceCriteria: z.array(z.string()).default([]),
   })).default([]),
-}).passthrough();
+});
 
 const inputSchema = z.object({
   prompt: z.string().default("Create tickets for the requested work."),
