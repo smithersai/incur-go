@@ -81,7 +81,7 @@ export function FeatureEnum({
                 },
               }}
             >
-              {(deps) => (
+              {(deps: { previous: z.infer<typeof featureEnumOutputSchema> }) => (
                 <FeatureEnumRefinePrompt
                   existingFeatures={deps.previous.featureGroups}
                   lastCommitHash={deps.previous.lastCommitHash ?? lastCommitHash}
@@ -125,7 +125,7 @@ export function FeatureEnum({
         needs={{ final: refineTaskIds[refineTaskIds.length - 1] ?? scanTaskId }}
         deps={{ final: featureEnumOutputSchema }}
       >
-        {(deps) => deps.final}
+        {(deps: { final: z.infer<typeof featureEnumOutputSchema> }) => deps.final}
       </Task>
     </Sequence>
   );

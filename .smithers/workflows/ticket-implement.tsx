@@ -8,6 +8,7 @@ import { ValidationLoop, implementOutputSchema, validateOutputSchema } from "../
 import { reviewOutputSchema } from "../components/Review";
 
 const { Workflow, smithers } = createSmithers({
+  input: z.object({ prompt: z.string() }),
   implement: implementOutputSchema,
   validate: validateOutputSchema,
   review: reviewOutputSchema,

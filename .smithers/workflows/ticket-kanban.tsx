@@ -22,6 +22,7 @@ const mergeResultSchema = z.object({
 });
 
 const { Workflow, Task, smithers, outputs } = createSmithers({
+  input: z.object({ maxConcurrency: z.coerce.number().int().positive().optional() }),
   implement: implementOutputSchema,
   validate: validateOutputSchema,
   review: reviewOutputSchema,

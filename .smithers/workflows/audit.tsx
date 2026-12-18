@@ -7,7 +7,7 @@ import { agents } from "../agents";
 import { ForEachFeature, forEachFeatureMergeSchema, forEachFeatureResultSchema } from "../components/ForEachFeature";
 
 const inputSchema = z.object({
-  features: z.record(z.string(), z.string()).default({}),
+  features: z.record(z.string(), z.union([z.array(z.string()), z.string().transform((feature) => [feature])])).default({}),
   focus: z.string().default("code review"),
   additionalContext: z.string().nullable().default(null),
   maxConcurrency: z.number().int().default(5),
