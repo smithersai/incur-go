@@ -1,7 +1,7 @@
 // smithers-source: seeded
 // smithers-display-name: Lint Auto-Fix
-/** @jsxImportSource smithers-orchestrator */
-import { createSmithers } from "smithers-orchestrator";
+/** @jsxImportSource smthrs */
+import { createSmithers } from "smthrs";
 import { z } from "zod/v4";
 import { agents } from "../agents";
 
@@ -20,22 +20,20 @@ const lintCheckNamePattern =
 const smithersCheckNamePattern = /^smithers\s*\/\s*lint-autofix/i;
 const manualFixCommentMarkerPrefix = "<!-- smithers:lint-autofix:manual-fix";
 
-const inputSchema = z
-  .object({
-    event: z.record(z.string(), z.any()).nullable().default(null),
-    repository: z.record(z.string(), z.any()).nullable().default(null),
-    pullRequest: z.record(z.string(), z.any()).nullable().default(null),
-    checkRun: z.record(z.string(), z.any()).nullable().default(null),
-    owner: z.string().nullable().default(null),
-    repo: z.string().nullable().default(null),
-    pullRequestNumber: z.number().int().positive().nullable().default(null),
-    installationId: z.number().int().positive().nullable().default(null),
-    checkRunId: z.number().int().positive().nullable().default(null),
-    checkRunName: z.string().nullable().default(null),
-    headBranch: z.string().nullable().default(null),
-    headSha: z.string().nullable().default(null),
-  })
-  .passthrough();
+const inputSchema = z.looseObject({
+  event: z.record(z.string(), z.any()).nullable().default(null),
+  repository: z.record(z.string(), z.any()).nullable().default(null),
+  pullRequest: z.record(z.string(), z.any()).nullable().default(null),
+  checkRun: z.record(z.string(), z.any()).nullable().default(null),
+  owner: z.string().nullable().default(null),
+  repo: z.string().nullable().default(null),
+  pullRequestNumber: z.number().int().positive().nullable().default(null),
+  installationId: z.number().int().positive().nullable().default(null),
+  checkRunId: z.number().int().positive().nullable().default(null),
+  checkRunName: z.string().nullable().default(null),
+  headBranch: z.string().nullable().default(null),
+  headSha: z.string().nullable().default(null),
+});
 
 const lintIssueSchema = z.object({
   path: z.string().nullable().default(null),
@@ -64,22 +62,20 @@ const checkRunContextSchema = z.object({
   issues: z.array(lintIssueSchema).default([]),
 });
 
-const fixAttemptSchema = z
-  .object({
-    status: z.enum(["fixed", "unresolved", "skipped"]).default("unresolved"),
-    summary: z.string().default("No summary was provided."),
-    lintPassed: z.boolean().default(false),
-    pushSucceeded: z.boolean().default(false),
-    lintCommandUsed: z.string().nullable().default(null),
-    branch: z.string().nullable().default(null),
-    commitSha: z.string().nullable().default(null),
-    attemptedCommands: z.array(z.string()).default([]),
-    fixedIssues: z.array(z.string()).default([]),
-    unresolvedIssues: z.array(z.string()).default([]),
-    manualSuggestions: z.array(z.string()).default([]),
-    failureReason: z.string().nullable().default(null),
-  })
-  .passthrough();
+const fixAttemptSchema = z.looseObject({
+  status: z.enum(["fixed", "unresolved", "skipped"]).default("unresolved"),
+  summary: z.string().default("No summary was provided."),
+  lintPassed: z.boolean().default(false),
+  pushSucceeded: z.boolean().default(false),
+  lintCommandUsed: z.string().nullable().default(null),
+  branch: z.string().nullable().default(null),
+  commitSha: z.string().nullable().default(null),
+  attemptedCommands: z.array(z.string()).default([]),
+  fixedIssues: z.array(z.string()).default([]),
+  unresolvedIssues: z.array(z.string()).default([]),
+  manualSuggestions: z.array(z.string()).default([]),
+  failureReason: z.string().nullable().default(null),
+});
 
 const publishResultSchema = z.object({
   action: z.enum(["skipped", "none", "commented"]),

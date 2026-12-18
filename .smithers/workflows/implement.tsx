@@ -1,7 +1,7 @@
 // smithers-source: seeded
 // smithers-display-name: Implement
-/** @jsxImportSource smithers-orchestrator */
-import { createSmithers } from "smithers-orchestrator";
+/** @jsxImportSource smthrs */
+import { createSmithers } from "smthrs";
 import { z } from "zod/v4";
 import { agents } from "../agents";
 import { implementOutputSchema, validateOutputSchema } from "../components/ValidationLoop";
@@ -11,15 +11,15 @@ import PlanPrompt from "../prompts/plan.mdx";
 import ImplementPrompt from "../prompts/implement.mdx";
 import ValidatePrompt from "../prompts/validate.mdx";
 
-const researchOutputSchema = z.object({
+const researchOutputSchema = z.looseObject({
   summary: z.string(),
   keyFindings: z.array(z.string()).default([]),
-}).passthrough();
+});
 
-const planOutputSchema = z.object({
+const planOutputSchema = z.looseObject({
   summary: z.string(),
   steps: z.array(z.string()).default([]),
-}).passthrough();
+});
 
 const inputSchema = z.object({
   prompt: z.string().default("Implement the requested change."),

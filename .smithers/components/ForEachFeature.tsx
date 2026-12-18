@@ -1,21 +1,21 @@
 // smithers-source: seeded
-/** @jsxImportSource smithers-orchestrator */
-import { Parallel, Sequence, Task, type AgentLike } from "smithers-orchestrator";
+/** @jsxImportSource smthrs */
+import { Parallel, Sequence, Task, type AgentLike } from "smthrs";
 import { z } from "zod/v4";
 
-export const forEachFeatureResultSchema = z.object({
+export const forEachFeatureResultSchema = z.looseObject({
   groupName: z.string(),
   result: z.string(),
   featuresCovered: z.array(z.string()).default([]),
   score: z.number().min(0).max(100).optional(),
-}).passthrough();
+});
 
-export const forEachFeatureMergeSchema = z.object({
+export const forEachFeatureMergeSchema = z.looseObject({
   totalGroups: z.number().int(),
   summary: z.string(),
   mergedResult: z.string(),
   markdownBody: z.string(),
-}).passthrough();
+});
 
 type ForEachFeatureProps = {
   idPrefix: string;

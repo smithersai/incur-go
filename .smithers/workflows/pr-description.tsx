@@ -1,7 +1,7 @@
 // smithers-source: seeded
 // smithers-display-name: PR Description
-/** @jsxImportSource smithers-orchestrator */
-import { createSmithers } from "smithers-orchestrator";
+/** @jsxImportSource smthrs */
+import { createSmithers } from "smthrs";
 import { z } from "zod/v4";
 import { agents } from "../agents";
 
@@ -17,20 +17,18 @@ const stackEndMarker = "<!-- smithers:stack:end -->";
 const generatedMarker = "<!-- smithers:pr-description:generated -->";
 const generatedCommentMarker = "<!-- smithers:pr-description:comment -->";
 
-const inputSchema = z
-  .object({
-    event: z.record(z.string(), z.any()).nullable().default(null),
-    repository: z.record(z.string(), z.any()).nullable().default(null),
-    pullRequest: z.record(z.string(), z.any()).nullable().default(null),
-    owner: z.string().nullable().default(null),
-    repo: z.string().nullable().default(null),
-    pullRequestNumber: z.number().int().positive().nullable().default(null),
-    installationId: z.number().int().positive().nullable().default(null),
-    maxFiles: z.number().int().min(1).max(200).default(120),
-    maxCommits: z.number().int().min(1).max(200).default(40),
-    maxPatchChars: z.number().int().min(1000).max(250000).default(40_000),
-  })
-  .passthrough();
+const inputSchema = z.looseObject({
+  event: z.record(z.string(), z.any()).nullable().default(null),
+  repository: z.record(z.string(), z.any()).nullable().default(null),
+  pullRequest: z.record(z.string(), z.any()).nullable().default(null),
+  owner: z.string().nullable().default(null),
+  repo: z.string().nullable().default(null),
+  pullRequestNumber: z.number().int().positive().nullable().default(null),
+  installationId: z.number().int().positive().nullable().default(null),
+  maxFiles: z.number().int().min(1).max(200).default(120),
+  maxCommits: z.number().int().min(1).max(200).default(40),
+  maxPatchChars: z.number().int().min(1000).max(250000).default(40_000),
+});
 
 const diffFileSchema = z.object({
   path: z.string(),

@@ -1,12 +1,12 @@
 // smithers-source: seeded
-/** @jsxImportSource smithers-orchestrator */
-import { Task } from "smithers-orchestrator";
+/** @jsxImportSource smthrs */
+import { Task } from "smthrs";
 import { z } from "zod/v4";
 
-export const commandProbeOutputSchema = z.object({
+export const commandProbeOutputSchema = z.looseObject({
   command: z.string(),
   available: z.boolean(),
-}).passthrough();
+});
 
 export function CommandProbe({ id, command }: { id: string; command: string }) {
   return (

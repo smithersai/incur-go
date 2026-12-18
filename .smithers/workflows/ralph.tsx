@@ -1,13 +1,13 @@
 // smithers-source: seeded
 // smithers-display-name: Ralph
-/** @jsxImportSource smithers-orchestrator */
-import { createSmithers } from "smithers-orchestrator";
+/** @jsxImportSource smthrs */
+import { createSmithers } from "smthrs";
 import { z } from "zod/v4";
 import { agents } from "../agents";
 
-const ralphOutputSchema = z.object({
+const ralphOutputSchema = z.looseObject({
   summary: z.string(),
-}).passthrough();
+});
 
 const inputSchema = z.object({
   prompt: z.string().default("Continue working on the current task."),
