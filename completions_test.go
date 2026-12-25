@@ -174,6 +174,7 @@ printf '%s' "${COMPREPLY[*]}"`,
 		for _, want := range []string{
 			"#compdef mycli",
 			`COMPLETE=zsh`,
+			`_COMPLETE_INDEX="$(( CURRENT - 1 ))"`,
 			"compdef _incur_complete_mycli mycli",
 			"_describe",
 		} {

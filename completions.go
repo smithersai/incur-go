@@ -298,7 +298,7 @@ func zshRegister(name string) string {
 	return fmt.Sprintf(`#compdef %s
 _incur_complete_%s() {
   local -a completions
-  completions=("${(@f)$(COMPLETE=zsh _COMPLETE_INDEX="$CURRENT" %s -- "${words[@]}")}")
+  completions=("${(@f)$(COMPLETE=zsh _COMPLETE_INDEX="$(( CURRENT - 1 ))" %s -- "${words[@]}")}")
   _describe 'values' completions
 }
 compdef _incur_complete_%s %s`, name, id, name, id, name)
