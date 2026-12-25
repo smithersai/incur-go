@@ -1,0 +1,90 @@
+{
+ "ok": {
+  "argv": [
+   "check",
+   "bolt"
+  ],
+  "stdin": null,
+  "stdout": "low: true\nonHand: 3\nsku: bolt\n",
+  "exit": 0
+ },
+ "json": {
+  "argv": [
+   "check",
+   "nut",
+   "--json"
+  ],
+  "stdin": null,
+  "stdout": "{\n  \"low\": false,\n  \"onHand\": 40,\n  \"sku\": \"nut\"\n}\n",
+  "exit": 0
+ },
+ "bad": {
+  "argv": [
+   "check",
+   "bolt",
+   "--min",
+   "lots"
+  ],
+  "stdin": null,
+  "stdout": "data:\n  fieldErrors[1]{Path,Expected,Received,Message}:\n    min,integer,string,\"invalid value for option --min: Expected integer, received string\"\nerror:\n  code: VALIDATION_ERROR\n  message: \"invalid value for option --min: Expected integer, received string\"\nmeta:\n  command: check\n  duration: 0ms\nok: false\n",
+  "exit": 1
+ },
+ "llms": {
+  "argv": [
+   "--llms"
+  ],
+  "stdin": null,
+  "stdout": "# stock\n\nTrack shop stock\n\n| Command | Description |\n|---------|-------------|\n| `stock check <sku>` | Check one item |\n\nRun `stock --llms-full` for full manifest. Run `stock <command> --schema` for argument details.\n",
+  "exit": 0
+ },
+ "mcp_ok": {
+  "argv": [
+   "--mcp"
+  ],
+  "stdin": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"check\",\"arguments\":{\"sku\":\"bolt\",\"min\":5}}}",
+  "stdout": "{\"id\":2,\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"low\\\":true,\\\"onHand\\\":3,\\\"sku\\\":\\\"bolt\\\"}\"}]}}\n",
+  "exit": 0
+ },
+ "mcp_bad": {
+  "argv": [
+   "--mcp"
+  ],
+  "stdin": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"check\",\"arguments\":{\"sku\":\"bolt\",\"min\":\"lots\"}}}",
+  "stdout": "{\"id\":2,\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"invalid value for option --min: Expected integer, received string\"}],\"isError\":true}}\n",
+  "exit": 0
+ },
+ "tests": {
+  "exit": 0,
+  "passed": [
+   "TestThreeDoorsAgree",
+   "TestObservedStacks",
+   "TestBadInputNeverReachesHandler"
+  ],
+  "failed": []
+ },
+ "stacks": {
+  "argv": [
+   "incur.runCommandHandler command.go",
+   "incur.Execute.func1 command.go",
+   "incur.ComposeMiddlewareWithContext.func2 middleware.go",
+   "incur.Execute command.go",
+   "incur.(*Cli).ServeWithOptions incur.go"
+  ],
+  "http": [
+   "incur.runCommandHandler command.go",
+   "incur.Execute.func1 command.go",
+   "incur.ComposeMiddlewareWithContext.func2 middleware.go",
+   "incur.Execute command.go",
+   "incur.(*Cli).Handler.func1 fetch.go",
+   "incur.(*Cli).Fetch fetch.go"
+  ],
+  "mcp": [
+   "incur.runCommandHandler command.go",
+   "incur.Execute.func1 command.go",
+   "incur.ComposeMiddlewareWithContext.func2 middleware.go",
+   "incur.Execute command.go",
+   "incur.callTool mcp.go",
+   "incur.ServeMCP mcp.go"
+  ]
+ }
+}
