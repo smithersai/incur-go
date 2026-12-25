@@ -1,0 +1,69 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:04.400
+incur for Go is an unofficial Go port of a TypeScript framework for command-line tools.
+
+2
+00:00:04.400 --> 00:00:08.000
+This is what public sources show about it today.
+
+3
+00:00:08.000 --> 00:00:12.200
+A developer describes a command once, as a schema and a handler.
+
+4
+00:00:12.200 --> 00:00:18.000
+The README documents four ways to reach it. How often each is used is not published.
+
+5
+00:00:18.000 --> 00:00:21.600
+Upstream has had commits in every month since February.
+
+6
+00:00:21.600 --> 00:00:25.600
+Of the port's own 56 commits, 54 came in April and early May.
+
+7
+00:00:25.600 --> 00:00:29.000
+Two more followed in December.
+
+8
+00:00:29.000 --> 00:00:33.400
+The port maps 939 upstream tests, as they stood on 27 April.
+
+9
+00:00:33.400 --> 00:00:39.500
+Upstream now has 1,401. The gap shows what is unchecked, not what is broken.
+
+10
+00:00:39.500 --> 00:00:43.900
+The Go package index knows of no public package that imports it.
+
+11
+00:00:43.900 --> 00:00:49.500
+There are no tagged releases, and the other usual measures are unavailable.
+
+12
+00:00:49.500 --> 00:00:54.300
+Cobra is imported by almost 196,000 packages. Two others are in the thousands.
+
+13
+00:00:54.300 --> 00:00:59.500
+The port's case is built-in agent support, which these counts do not measure.
+
+14
+00:00:59.500 --> 00:01:04.100
+A fresh run on the current commit passed in all five packages.
+
+15
+00:01:04.100 --> 00:01:09.000
+The code it tests has been unchanged since May.
+
+16
+00:01:09.000 --> 00:01:13.200
+The port works at the commit tested, but public use is unproven.
+
+17
+00:01:13.200 --> 00:01:17.000
+Pin a commit, and check upstream changes before relying on parity.

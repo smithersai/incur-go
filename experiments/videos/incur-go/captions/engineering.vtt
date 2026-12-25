@@ -1,0 +1,85 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:03.200
+An agent asks the stock example about bolts.
+
+2
+00:00:03.200 --> 00:00:07.500
+We will follow that one request through incur-go's source.
+
+3
+00:00:07.500 --> 00:00:10.900
+A command can be reached from a terminal, over HTTP, or over MCP.
+
+4
+00:00:10.900 --> 00:00:13.700
+All three call the same function, Execute.
+
+5
+00:00:13.700 --> 00:00:18.000
+Our request takes the MCP path.
+
+6
+00:00:18.000 --> 00:00:22.000
+ServeMCP reads one line of JSON and looks up the tool by name.
+
+7
+00:00:22.000 --> 00:00:27.000
+The name leads to everything declared for that command.
+
+8
+00:00:27.000 --> 00:00:30.800
+callTool hands the parameters to Execute in flat mode.
+
+9
+00:00:30.800 --> 00:00:35.500
+It also marks the caller as an agent.
+
+10
+00:00:35.500 --> 00:00:40.500
+MCP sends one flat object, but the command expects arguments and options.
+
+11
+00:00:40.500 --> 00:00:45.500
+Each key goes to the schema that declares it, and is converted to its type.
+
+12
+00:00:45.500 --> 00:00:47.500
+Valid input goes on to the handler.
+
+13
+00:00:47.500 --> 00:00:50.500
+A word in place of a number does not.
+
+14
+00:00:50.500 --> 00:00:55.500
+Execute returns the error first, so the handler never sees bad data.
+
+15
+00:00:55.500 --> 00:01:00.100
+This is the call stack recorded while the handler was running.
+
+16
+00:01:00.100 --> 00:01:04.500
+Each layer calls the next, down to our own function.
+
+17
+00:01:04.500 --> 00:01:08.700
+On success, the result is reduced to the data the handler returned.
+
+18
+00:01:08.700 --> 00:01:13.000
+It travels back to the agent as text inside the MCP reply.
+
+19
+00:01:13.000 --> 00:01:17.000
+In this test, a call through MCP allocates the most memory.
+
+20
+00:01:17.000 --> 00:01:20.600
+About 90 percent of it is one buffer for reading input.
+
+21
+00:01:20.600 --> 00:01:25.000
+So keep the server running between calls, and that cost is paid once.
