@@ -1084,6 +1084,11 @@ incur generate path/to/incur.yaml
 
 The generated source includes schema-backed structs, embedded schemas, and `RegisterCommands(cli *incur.Cli)`.
 
+## Examples
+
+- [`examples/basic`](./examples/basic): one command with an argument and a flag.
+- [`examples/restock`](./examples/restock): plan, submit, and safely retry a purchase order over the command line, HTTP, or MCP, and recover when the plan goes stale.
+
 ## API Reference
 
 ### Core API

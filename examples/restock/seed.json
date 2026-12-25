@@ -1,0 +1,11 @@
+{
+  "items": [
+    {"sku": "ASSAM-250", "name": "Assam loose leaf 250 g", "supplier": "calder-tea", "onHand": 10, "onOrder": 0, "reorderPoint": 24, "target": 60, "caseSize": 12, "unitCents": 640},
+    {"sku": "EARL-GREY-50", "name": "Earl Grey 50 bags", "supplier": "calder-tea", "onHand": 18, "onOrder": 0, "reorderPoint": 30, "target": 90, "caseSize": 24, "unitCents": 415},
+    {"sku": "SENCHA-100", "name": "Sencha loose leaf 100 g", "supplier": "calder-tea", "onHand": 44, "onOrder": 0, "reorderPoint": 20, "target": 60, "caseSize": 12, "unitCents": 780},
+    {"sku": "CUP-12OZ", "name": "12 oz paper cups 50 pack", "supplier": "alder-paper", "onHand": 35, "onOrder": 0, "reorderPoint": 40, "target": 120, "caseSize": 20, "unitCents": 525},
+    {"sku": "LID-12OZ", "name": "12 oz lids 100 pack", "supplier": "alder-paper", "onHand": 64, "onOrder": 0, "reorderPoint": 40, "target": 100, "caseSize": 10, "unitCents": 460},
+    {"sku": "OAT-MILK-1L", "name": "Oat milk 1 L", "supplier": "fenwick-dairy", "onHand": 30, "onOrder": 120, "reorderPoint": 72, "target": 240, "caseSize": 12, "unitCents": 189}
+  ],
+  "orders": []
+}
