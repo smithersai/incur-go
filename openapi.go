@@ -9,10 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"sort"
 	"strings"
-
-	"github.com/getkin/kin-openapi/openapi3"
 )
 
 // OpenAPIOptions configures command generation.
@@ -31,101 +28,65 @@ type openAPIRequestLayout struct {
 	Body   map[string]struct{}
 }
 
-// GenerateCommands converts an OpenAPI spec to incur command definitions.
-func GenerateCommands(spec *openapi3.T, handler http.Handler, opts OpenAPIOptions) (map[string]*CommandDef, error) {
-	if spec == nil || spec.Paths == nil {
-		return map[string]*CommandDef{}, nil
-	}
-	loader := openapi3.NewLoader()
-	loader.IsExternalRefsAllowed = true
-	if err := loader.ResolveRefsIn(spec, nil); err != nil {
+// GenerateCommands converts an OpenAPI 3 document to incur command definitions.
+//
+// spec is anything that marshals to an OpenAPI document: the result of
+// LoadOpenAPI or ParseOpenAPI, a json.RawMessage, or a document type from
+// another library such as *openapi3.T from kin-openapi. References to other
+// files that spec has not resolved itself are read relative to the working
+// directory, or to the document if spec comes from LoadOpenAPI.
+func GenerateCommands(spec json.Marshaler, handler http.Handler, opts OpenAPIOptions) (map[string]*CommandDef, error) {
+	operations, err := readOpenAPIOperations(spec)
+	if err != nil {
 		return nil, err
 	}
 	commands := map[string]*CommandDef{}
-	for path, item := range spec.Paths.Map() {
-		ops := map[string]*openapi3.Operation{
-			http.MethodGet:     item.Get,
-			http.MethodPost:    item.Post,
-			http.MethodPut:     item.Put,
-			http.MethodPatch:   item.Patch,
-			http.MethodDelete:  item.Delete,
-			http.MethodHead:    item.Head,
-			http.MethodOptions: item.Options,
+	for _, op := range operations {
+		name := op.id
+		if name == "" {
+			name = fallbackOperationName(op.method, op.path)
 		}
-		methods := make([]string, 0, len(ops))
-		for method, op := range ops {
-			if op != nil {
-				methods = append(methods, method)
-			}
+		if opts.Prefix != "" {
+			name = opts.Prefix + " " + name
 		}
-		sort.Strings(methods)
-		for _, method := range methods {
-			op := ops[method]
-			name := op.OperationID
-			if name == "" {
-				name = fallbackOperationName(method, path)
-			}
-			if opts.Prefix != "" {
-				name = opts.Prefix + " " + name
-			}
-			args, options := schemasFromOperation(path, item, op)
-			operationPath := path
-			operationMethod := method
-			layout := requestLayoutFromOperation(item, op)
-			commands[name] = &CommandDef{
-				Name:          name,
-				Description:   firstNonEmpty(op.Summary, op.Description),
-				ArgsSchema:    args,
-				OptionsSchema: options,
-				Handler: func(ctx *CommandContext) (any, error) {
-					return callOpenAPIHandler(handler, operationMethod, operationPath, ctx, opts, layout)
-				},
-			}
+		args, options := schemasFromOperation(op)
+		layout := requestLayoutFromOperation(op)
+		commands[name] = &CommandDef{
+			Name:          name,
+			Description:   firstNonEmpty(op.summary, op.detail),
+			ArgsSchema:    args,
+			OptionsSchema: options,
+			Handler: func(ctx *CommandContext) (any, error) {
+				return callOpenAPIHandler(handler, op.method, op.path, ctx, opts, layout)
+			},
 		}
 	}
 	return commands, nil
 }
 
-func schemasFromOperation(path string, item *openapi3.PathItem, op *openapi3.Operation) (*JSONSchema, *JSONSchema) {
+func schemasFromOperation(op openAPIOperation) (*JSONSchema, *JSONSchema) {
 	args := &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{}, Required: []string{}, XOrder: []string{}}
 	options := &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{}, Required: []string{}}
-	addParam := func(param *openapi3.Parameter) {
-		if param == nil {
-			return
+	for _, param := range op.parameters {
+		if param.description != "" {
+			param.schema.Description = param.description
 		}
-		schema := fromOpenAPISchemaRef(param.Schema)
-		if param.Description != "" {
-			schema.Description = param.Description
+		if param.in == "path" {
+			args.Properties[param.name] = param.schema
+			args.Required = append(args.Required, param.name)
+			args.XOrder = append(args.XOrder, param.name)
+			continue
 		}
-		if param.In == "path" {
-			args.Properties[param.Name] = schema
-			args.Required = append(args.Required, param.Name)
-			args.XOrder = append(args.XOrder, param.Name)
-			return
-		}
-		options.Properties[param.Name] = schema
-		if param.Required {
-			options.Required = append(options.Required, param.Name)
+		options.Properties[param.name] = param.schema
+		if param.required {
+			options.Required = append(options.Required, param.name)
 		}
 	}
-	for _, ref := range item.Parameters {
-		if ref != nil {
-			addParam(ref.Value)
+	if op.body != nil {
+		for key, field := range op.body.Properties {
+			options.Properties[key] = field
 		}
-	}
-	for _, ref := range op.Parameters {
-		if ref != nil {
-			addParam(ref.Value)
-		}
-	}
-	if op.RequestBody != nil && op.RequestBody.Value != nil {
-		if media := op.RequestBody.Value.Content.Get("application/json"); media != nil {
-			bodySchema := fromOpenAPISchemaRef(media.Schema)
-			for key, field := range bodySchema.Properties {
-				options.Properties[key] = field
-			}
-			options.Required = append(options.Required, bodySchema.Required...)
-		}
+		options.Required = append(options.Required, op.body.Required...)
 	}
 	if len(args.Properties) == 0 {
 		args = nil
@@ -136,84 +97,26 @@ func schemasFromOperation(path string, item *openapi3.PathItem, op *openapi3.Ope
 	return args, options
 }
 
-func requestLayoutFromOperation(item *openapi3.PathItem, op *openapi3.Operation) openAPIRequestLayout {
+func requestLayoutFromOperation(op openAPIOperation) openAPIRequestLayout {
 	layout := openAPIRequestLayout{
 		Query:  map[string]struct{}{},
 		Header: map[string]struct{}{},
 		Body:   map[string]struct{}{},
 	}
-	addParam := func(param *openapi3.Parameter) {
-		if param == nil {
-			return
-		}
-		switch param.In {
+	for _, param := range op.parameters {
+		switch param.in {
 		case "query":
-			layout.Query[param.Name] = struct{}{}
+			layout.Query[param.name] = struct{}{}
 		case "header":
-			layout.Header[param.Name] = struct{}{}
+			layout.Header[param.name] = struct{}{}
 		}
 	}
-	for _, ref := range item.Parameters {
-		if ref != nil {
-			addParam(ref.Value)
-		}
-	}
-	for _, ref := range op.Parameters {
-		if ref != nil {
-			addParam(ref.Value)
-		}
-	}
-	if op.RequestBody != nil && op.RequestBody.Value != nil {
-		if media := op.RequestBody.Value.Content.Get("application/json"); media != nil {
-			bodySchema := fromOpenAPISchemaRef(media.Schema)
-			for key := range bodySchema.Properties {
-				layout.Body[key] = struct{}{}
-			}
+	if op.body != nil {
+		for key := range op.body.Properties {
+			layout.Body[key] = struct{}{}
 		}
 	}
 	return layout
-}
-
-func fromOpenAPISchemaRef(ref *openapi3.SchemaRef) *JSONSchema {
-	if ref == nil || ref.Value == nil {
-		return &JSONSchema{}
-	}
-	s := ref.Value
-	out := &JSONSchema{
-		Type:        openAPIType(s.Type),
-		Description: s.Description,
-		Default:     s.Default,
-		Enum:        make([]any, len(s.Enum)),
-		Properties:  map[string]*JSONSchema{},
-		Required:    append([]string{}, s.Required...),
-		Format:      s.Format,
-		Deprecated:  s.Deprecated,
-	}
-	copy(out.Enum, s.Enum)
-	if s.Items != nil {
-		out.Items = fromOpenAPISchemaRef(s.Items)
-	}
-	for key, child := range s.Properties {
-		out.Properties[key] = fromOpenAPISchemaRef(child)
-	}
-	if len(out.Properties) == 0 {
-		out.Properties = nil
-	}
-	return out
-}
-
-func openAPIType(types *openapi3.Types) any {
-	if types == nil {
-		return nil
-	}
-	values := types.Slice()
-	if len(values) == 0 {
-		return nil
-	}
-	if len(values) == 1 {
-		return values[0]
-	}
-	return values
 }
 
 func callOpenAPIHandler(handler http.Handler, method string, path string, ctx *CommandContext, opts OpenAPIOptions, layout openAPIRequestLayout) (any, error) {

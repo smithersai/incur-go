@@ -316,7 +316,7 @@ cli.Command("api", &incur.CommandDef{
 
 ### OpenAPI
 
-Generate command definitions from an OpenAPI 3 spec with `GenerateCommands`.
+Generate command definitions from an OpenAPI 3 spec with `GenerateCommands`. `LoadOpenAPI` reads JSON or YAML from a file or URL and resolves `$ref`s relative to the document.
 
 ```go
 package main
@@ -326,13 +326,11 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/smithersai/incur"
 )
 
 func main() {
-	loader := openapi3.NewLoader()
-	spec, err := loader.LoadFromFile("openapi.yaml")
+	spec, err := incur.LoadOpenAPI("openapi.yaml")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -356,6 +354,8 @@ func main() {
 	}
 }
 ```
+
+`GenerateCommands` accepts any `json.Marshaler` that produces an OpenAPI document, such as `json.RawMessage` or the `*openapi3.T` from kin-openapi. References those leave unresolved are read relative to the working directory, so use `LoadOpenAPI` for specs split across files.
 
 If the spec has `operationId`s like `listUsers`, `createUser`, and `getUser`, users get:
 
