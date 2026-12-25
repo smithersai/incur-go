@@ -1272,7 +1272,7 @@ func (c *Cli) writeResult(stdout io.Writer, result *Result, flags builtinFlags, 
 				}
 				_, _ = fmt.Fprintln(stdout, text)
 			}
-			return waitStreamDone(result)
+			return nil
 		}
 		if flags.formatExplicit && flags.format == FormatJSON {
 			chunks := []any{}
@@ -1280,9 +1280,10 @@ func (c *Cli) writeResult(stdout io.Writer, result *Result, flags builtinFlags, 
 			for item := range result.Stream {
 				if streamResult, ok := streamResultItem(item); ok {
 					mergeStreamResult(result, streamResult)
-					if !streamResult.OK {
-						streamErr = streamResult
+					if streamResult.OK {
+						continue
 					}
+					streamErr = streamResult
 					break
 				}
 				if renderData {
@@ -1327,7 +1328,7 @@ func (c *Cli) writeResult(stdout io.Writer, result *Result, flags builtinFlags, 
 			if strings.TrimSpace(text) != "" {
 				_, _ = fmt.Fprintln(stdout, text)
 			}
-			return waitStreamDone(result)
+			return nil
 		}
 		for item := range result.Stream {
 			if streamResult, ok := streamResultItem(item); ok {
@@ -1362,7 +1363,7 @@ func (c *Cli) writeResult(stdout io.Writer, result *Result, flags builtinFlags, 
 				}
 			}
 		}
-		return waitStreamDone(result)
+		return nil
 	}
 
 	renderResult := *result
@@ -1480,6 +1481,9 @@ func errorFromResult(result *Result) error {
 	if result == nil || result.OK {
 		return nil
 	}
+	if result.cause != nil {
+		return result.cause
+	}
 	message := "command failed"
 	code := "ERROR"
 	retryable := false
@@ -1502,16 +1506,6 @@ func errorFromResult(result *Result) error {
 		Retryable: retryable,
 		ExitCode:  exitCode,
 	})
-}
-
-func waitStreamDone(result *Result) error {
-	if result == nil || result.done == nil {
-		return nil
-	}
-	if err, ok := <-result.done; ok && err != nil {
-		return err
-	}
-	return nil
 }
 
 func streamResultItem(item any) (*Result, bool) {

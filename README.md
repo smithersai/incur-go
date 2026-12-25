@@ -722,6 +722,8 @@ ch <- ctx.Error(incur.ErrorOpts{
 })
 ```
 
+Middleware can also fail a streaming command after `next()` returns. The stream stays open until middleware finishes, then ends with that error instead of a `done` record.
+
 ### Output policy
 
 Successful output is shown to everyone by default. Set `OutputPolicyAgentOnly` to hide successful data in human TTY mode while still returning it to agents, JSON callers, and HTTP/MCP consumers.

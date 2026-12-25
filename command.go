@@ -288,10 +288,19 @@ func parseVars(schema *JSONSchema, values map[string]any) (map[string]any, error
 }
 
 func executeStream(cmd *CommandDef, cmdCtx *CommandContext, mwCtx *Context, middlewares []MiddlewareFunc) (*Result, error) {
-	ready := make(chan struct{})
-	done := make(chan struct{})
-	errCh := make(chan error, 1)
+	ready := make(chan struct{})    // closed once the handler has started or failed to start
+	done := make(chan struct{})     // closed once the handler's channel is exhausted
+	finished := make(chan struct{}) // closed once middleware has unwound
 	var result *Result
+	var mwErr error
+
+	// failure is how middleware rejected the command, if it did. Call it only after finished.
+	failure := func() *Result {
+		if mwErr != nil {
+			return resultFromError(mwErr)
+		}
+		return mwCtx.result
+	}
 
 	final := func() error {
 		stream, err := cmd.StreamHandler(cmdCtx)
@@ -303,13 +312,32 @@ func executeStream(cmd *CommandDef, cmdCtx *CommandContext, mwCtx *Context, midd
 		}
 
 		out := make(chan any)
-		result = &Result{OK: true, Stream: out, done: errCh}
+		result = &Result{OK: true, Stream: out}
 		close(ready)
 		go func() {
 			defer close(out)
-			defer close(done)
+			failed := false
 			for item := range stream {
+				// Consumers stop at the first error. Drain later items without
+				// blocking the producer or middleware on an unread output.
+				if failed {
+					continue
+				}
+				if itemResult, ok := streamResultItem(item); ok && !itemResult.OK {
+					failed = true
+				}
 				out <- item
+			}
+			close(done)
+			// Middleware can still fail the command after next returns, so the stream
+			// stays open until it has. Consumers stop reading at the first error.
+			<-finished
+			if failed {
+				return
+			}
+			if result := failure(); result != nil {
+				result.cause = mwErr
+				out <- result
 			}
 		}()
 		<-done
@@ -317,28 +345,25 @@ func executeStream(cmd *CommandDef, cmdCtx *CommandContext, mwCtx *Context, midd
 	}
 
 	go func() {
-		err := ComposeMiddlewareWithContext(mwCtx, middlewares, final)()
-		if err != nil {
-			errCh <- err
-		}
-		close(errCh)
+		defer close(finished)
+		mwErr = ComposeMiddlewareWithContext(mwCtx, middlewares, final)()
 	}()
 
 	select {
 	case <-ready:
-	case err := <-errCh:
-		if err != nil {
-			return resultFromError(err), nil
-		}
+		return result, nil
+	case <-finished:
 	}
-
-	if mwCtx.result != nil {
-		return mwCtx.result, nil
+	// An empty stream can finish before the select runs, and then both are closed.
+	select {
+	case <-ready:
+		return result, nil
+	default:
 	}
-	if result == nil {
-		result = &Result{OK: true}
+	if result := failure(); result != nil {
+		return result, nil
 	}
-	return result, nil
+	return &Result{OK: true}, nil
 }
 
 func runCommandHandler(cmd *CommandDef, ctx *CommandContext) (any, error) {
