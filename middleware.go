@@ -61,8 +61,8 @@ type Result struct {
 	Stream <-chan any
 	// ExitCode is an optional process exit override for error results.
 	ExitCode int
-	// done receives a middleware completion error for streaming results.
-	done <-chan error
+	// cause is the error middleware returned after a stream, kept so callers can match it.
+	cause error
 }
 
 // ErrorOpts configures a middleware error result.
