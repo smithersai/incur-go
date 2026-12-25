@@ -115,14 +115,23 @@ func ApplyFilter(data any, paths []FilterPath) any {
 	if len(paths) == 0 {
 		return data
 	}
+	// A value JSON cannot represent stays as it is; only its struct fields are out of reach.
+	if form, err := jsonForm(data); err == nil {
+		data = form
+	} else if err == errJSONCycle {
+		return nil // A cyclic array cannot be filtered item by item.
+	}
+	return applyFilter(data, paths)
+}
 
+func applyFilter(data any, paths []FilterPath) any {
 	// Single key selecting a scalar returns the scalar directly.
 	if len(paths) == 1 && len(paths[0]) == 1 {
 		if key, ok := paths[0][0].(KeySegment); ok {
 			if array, ok := asFilterArray(data); ok {
 				out := make([]any, len(array))
 				for i, item := range array {
-					out[i] = ApplyFilter(item, paths)
+					out[i] = applyFilter(item, paths)
 				}
 				return out
 			}
@@ -141,7 +150,7 @@ func ApplyFilter(data any, paths []FilterPath) any {
 	if array, ok := asFilterArray(data); ok {
 		out := make([]any, len(array))
 		for i, item := range array {
-			out[i] = ApplyFilter(item, paths)
+			out[i] = applyFilter(item, paths)
 		}
 		return out
 	}
@@ -232,9 +241,12 @@ func getObjectValue(data any, key string) (any, bool) {
 		val, exists := obj[key]
 		return val, exists
 	}
+	if obj, ok := data.(jsonObject); ok {
+		return obj.get(key)
+	}
 
 	if obj := reflect.ValueOf(data); obj.IsValid() && obj.Kind() == reflect.Map && obj.Type().Key().Kind() == reflect.String {
-		val := obj.MapIndex(reflect.ValueOf(key))
+		val := obj.MapIndex(reflect.ValueOf(key).Convert(obj.Type().Key()))
 		if !val.IsValid() {
 			return nil, false
 		}
@@ -256,6 +268,9 @@ func getObjectValue(data any, key string) (any, bool) {
 func isObjectLike(v any) bool {
 	if v == nil {
 		return false
+	}
+	if _, ok := v.(jsonObject); ok {
+		return true
 	}
 
 	kind := reflect.ValueOf(v).Kind()

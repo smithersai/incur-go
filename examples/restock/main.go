@@ -112,7 +112,7 @@ func listStock(ctx *incur.CommandContext) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Rows are maps because a struct's json tags are ignored by TOON and YAML.
+	// Return only the stock fields callers need, leaving out supplier costs.
 	items := []map[string]any{}
 	next := []any{}
 	for _, it := range w.Items {
