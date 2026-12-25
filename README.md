@@ -568,6 +568,8 @@ $ my-cli hikes
 #   9.2,2,Ridge Overlook,false
 ```
 
+Handlers can also return structs. Every format and `--filter-output` use their `json` tags.
+
 Switch formats with `--format` or `--json`:
 
 ```sh

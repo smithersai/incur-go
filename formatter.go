@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"time"
 
 	toon "github.com/toon-format/toon-go"
 	"gopkg.in/yaml.v3"
@@ -34,11 +35,17 @@ type mdEntry struct {
 
 // FormatValue serializes a value into the requested output format.
 func FormatValue(value any, format Format) (string, error) {
-	if value == nil {
-		return "", nil
-	}
 	if format == "" {
 		format = FormatTOON
+	}
+	if format == FormatTOON || format == FormatYAML || format == FormatMarkdown {
+		var err error
+		if value, err = jsonForm(value); err != nil {
+			return "", fmt.Errorf("format %s: %w", format, err)
+		}
+	}
+	if value == nil {
+		return "", nil
 	}
 
 	switch format {
@@ -46,7 +53,7 @@ func FormatValue(value any, format Format) (string, error) {
 		if isScalar(value) {
 			return fmt.Sprint(value), nil
 		}
-		data, err := toon.Marshal(value)
+		data, err := toon.Marshal(toonValue(value))
 		if err != nil {
 			return "", fmt.Errorf("format toon: %w", err)
 		}
@@ -373,6 +380,9 @@ func asObjectEntries(value any) ([]mdEntry, bool) {
 	if value == nil {
 		return nil, false
 	}
+	if object, ok := value.(jsonObject); ok {
+		return object.entries, true
+	}
 
 	v := reflect.ValueOf(value)
 	for v.Kind() == reflect.Interface || v.Kind() == reflect.Pointer {
@@ -402,34 +412,6 @@ func asObjectEntries(value any) ([]mdEntry, bool) {
 			}
 		}
 		return entries, true
-	case reflect.Struct:
-		t := v.Type()
-		entries := make([]mdEntry, 0, t.NumField())
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			if f.PkgPath != "" {
-				continue
-			}
-
-			name := f.Name
-			tag, hasTag := f.Tag.Lookup("json")
-			if hasTag {
-				tagName := strings.Split(tag, ",")[0]
-				if tagName == "-" {
-					continue
-				}
-				if tagName != "" {
-					name = tagName
-				}
-			}
-
-			field := v.Field(i)
-			if !field.CanInterface() {
-				continue
-			}
-			entries = append(entries, mdEntry{key: name, value: field.Interface()})
-		}
-		return entries, true
 	default:
 		return nil, false
 	}
@@ -446,6 +428,10 @@ func stringify(value any) string {
 			return "null"
 		}
 		v = v.Elem()
+	}
+
+	if at, ok := v.Interface().(time.Time); ok {
+		return at.Format(time.RFC3339Nano)
 	}
 
 	switch v.Kind() {
