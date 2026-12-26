@@ -1424,7 +1424,7 @@ func (c *Cli) writeResult(stdout io.Writer, result *Result, flags builtinFlags, 
 			}
 		}
 		_, _ = fmt.Fprintln(stdout, EstimateTokenCount(text))
-		return nil
+		return errorFromResult(result)
 	}
 	if flags.tokenLimit != nil || flags.tokenOffset != nil {
 		if flags.fullOutput {

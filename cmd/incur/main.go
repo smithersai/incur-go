@@ -29,6 +29,10 @@ func run(args []string, stdout io.Writer, stderr io.Writer) int {
 
 	switch args[0] {
 	case "gen", "generate":
+		if len(args) > 2 {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
 	case "-h", "--help", "help":
 		fmt.Fprintln(stdout, usage)
 		return 0

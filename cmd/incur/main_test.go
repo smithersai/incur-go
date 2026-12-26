@@ -89,3 +89,15 @@ func TestRunGenAlias(t *testing.T) {
 		t.Fatalf("generated output missing: %v", err)
 	}
 }
+
+func TestGenerateRejectsExtraPathsBeforeWriting(t *testing.T) {
+ dir:=t.TempDir()
+ cfg:=filepath.Join(dir,"incur.yaml")
+ output:=filepath.Join(dir,"out.go")
+ if err:=os.WriteFile(cfg, []byte("output: "+output+"\ncommands:\n  - name: ping\n    handler: Ping\n"),0644); err!=nil { t.Fatal(err) }
+ for _,cmd:=range []string{"gen","generate"}{
+  var stderr bytes.Buffer
+  if code:=run([]string{cmd,cfg,"extra.yaml"},nil,&stderr);code!=2 || strings.TrimSpace(stderr.String())!=usage { t.Errorf("%s: exit %d, stderr %q",cmd,code,stderr.String()) }
+  if _,err:=os.Stat(output); !os.IsNotExist(err){ t.Fatalf("%s should not write %s",cmd,output) }
+ }
+}

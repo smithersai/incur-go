@@ -36,7 +36,7 @@ type FilterPath []Segment
 // ParseFilter parses a filter expression into one or more filter paths.
 func ParseFilter(expression string) ([]FilterPath, error) {
 	tokens := []string{}
-	current := ""
+	start := 0
 	depth := 0
 
 	// Split on commas, but commas inside [...] are part of slice bounds.
@@ -52,17 +52,15 @@ func ParseFilter(expression string) ([]FilterPath, error) {
 		}
 
 		if ch == ',' && depth == 0 {
-			tokens = append(tokens, current)
-			current = ""
-			continue
+			tokens = append(tokens, expression[start:i])
+			start = i + 1
 		}
-		current += string(ch)
 	}
 	if depth != 0 {
 		return nil, fmt.Errorf("filter parse error: unmatched opening bracket")
 	}
-	if current != "" {
-		tokens = append(tokens, current)
+	if start < len(expression) {
+		tokens = append(tokens, expression[start:])
 	}
 
 	paths := make([]FilterPath, 0, len(tokens))
