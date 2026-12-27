@@ -3,6 +3,8 @@ package incur
 
 import (
 	"fmt"
+	"math"
+	"math/big"
 	"os"
 	"reflect"
 	"sort"
@@ -580,7 +582,7 @@ func coerceNumber(value any) (any, bool) {
 			return n, true
 		}
 		n, err := strconv.ParseFloat(v, 64)
-		if err == nil {
+		if err == nil && isNumber(n) {
 			return n, true
 		}
 	}
@@ -1034,13 +1036,15 @@ func matchesType(value any, typ string) bool {
 }
 
 func isNumber(value any) bool {
-	switch value.(type) {
+	switch v := value.(type) {
 	case int, int8, int16, int32, int64:
 		return true
 	case uint, uint8, uint16, uint32, uint64:
 		return true
-	case float32, float64:
-		return true
+	case float32:
+		return isNumber(float64(v))
+	case float64:
+		return !math.IsNaN(v) && !math.IsInf(v, 0)
 	default:
 		return false
 	}
@@ -1083,6 +1087,9 @@ func receivedType(value any) string {
 	case uint, uint8, uint16, uint32, uint64:
 		return "integer"
 	case float32, float64:
+		if !isNumber(value) {
+			return fmt.Sprint(value)
+		}
 		return "number"
 	default:
 		if _, ok := asSlice(value); ok {
@@ -1096,42 +1103,23 @@ func receivedType(value any) string {
 }
 
 func valueEqual(a, b any) bool {
-	if af, ok := asFloat64(a); ok {
-		if bf, ok := asFloat64(b); ok {
-			return af == bf
-		}
+	if isNumber(a) && isNumber(b) {
+		return exactNumber(a).Cmp(exactNumber(b)) == 0
 	}
 	return reflect.DeepEqual(a, b)
 }
 
-func asFloat64(value any) (float64, bool) {
-	switch n := value.(type) {
-	case int:
-		return float64(n), true
-	case int8:
-		return float64(n), true
-	case int16:
-		return float64(n), true
-	case int32:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	case uint:
-		return float64(n), true
-	case uint8:
-		return float64(n), true
-	case uint16:
-		return float64(n), true
-	case uint32:
-		return float64(n), true
-	case uint64:
-		return float64(n), true
-	case float32:
-		return float64(n), true
-	case float64:
-		return n, true
+// exactNumber preserves every bit of the finite numbers accepted by isNumber.
+// Converting both operands to float64 would merge adjacent integers above 2^53.
+func exactNumber(value any) *big.Rat {
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return new(big.Rat).SetInt64(v.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return new(big.Rat).SetUint64(v.Uint())
 	default:
-		return 0, false
+		return new(big.Rat).SetFloat64(v.Float())
 	}
 }
 
