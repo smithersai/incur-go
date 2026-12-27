@@ -417,16 +417,17 @@ func (c *Cli) ServeWithOptions(argv []string, opts ServeOptions) error {
 	}
 
 	if flags.llms || flags.llmsFull {
-		commands, groups, scopedName, scopedDescription := c.collectSkillScope(flags.filtered)
+		markdown := !flags.formatExplicit || flags.format == FormatMarkdown
+		commands, groups, scopedName, scopedDescription := c.collectSkillScope(flags.filtered, markdown)
 		if flags.llmsFull {
-			if !flags.formatExplicit || flags.format == FormatMarkdown {
+			if markdown {
 				_, _ = fmt.Fprintln(stdout, Generate(scopedName, commands, groups))
 			} else {
 				_, _ = fmt.Fprintln(stdout, mustFormat(buildManifest(commands), flags.format))
 			}
 			return nil
 		}
-		if !flags.formatExplicit || flags.format == FormatMarkdown {
+		if markdown {
 			_, _ = fmt.Fprintln(stdout, Index(scopedName, commands, scopedDescription))
 		} else {
 			_, _ = fmt.Fprintln(stdout, mustFormat(buildIndexManifest(commands), flags.format))
@@ -2146,8 +2147,9 @@ func (c *Cli) collectSkillCommandsWithRoot(prefix []string, includeRoot bool) ([
 	return out, groups
 }
 
-func (c *Cli) collectSkillScope(tokens []string) ([]CommandInfo, map[string]string, string, string) {
+func (c *Cli) collectSkillScope(tokens []string, markdown bool) ([]CommandInfo, map[string]string, string, string) {
 	current := c
+	name := c.name
 	prefix := []string{}
 	description := c.description
 	for _, token := range tokens {
@@ -2159,23 +2161,22 @@ func (c *Cli) collectSkillScope(tokens []string) ([]CommandInfo, map[string]stri
 			break
 		}
 		if entry.Group != nil {
-			prefix = append(prefix, entry.Name)
+			// Markdown prints the scoped CLI name before each command. Structured
+			// manifests instead need the complete path in each command name.
+			if markdown {
+				name += " " + entry.Name
+			} else {
+				prefix = append(prefix, entry.Name)
+			}
 			current = entry.Group
 			description = current.description
 			continue
 		}
 		path := append(append([]string{}, prefix...), entry.Name)
-		return []CommandInfo{commandInfoFromDef(strings.Join(path, " "), entry.Def)}, map[string]string{}, scopedSkillName(c.name, prefix), description
+		return []CommandInfo{commandInfoFromDef(strings.Join(path, " "), entry.Def)}, map[string]string{}, name, description
 	}
-	commands, groups := current.collectSkillCommandsWithRoot(prefix, len(prefix) == 0)
-	return commands, groups, scopedSkillName(c.name, prefix), description
-}
-
-func scopedSkillName(name string, prefix []string) string {
-	if len(prefix) == 0 {
-		return name
-	}
-	return name + " " + strings.Join(prefix, " ")
+	commands, groups := current.collectSkillCommandsWithRoot(prefix, current == c)
+	return commands, groups, name, description
 }
 
 func commandInfoFromDef(name string, def *CommandDef) CommandInfo {

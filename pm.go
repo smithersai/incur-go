@@ -3,17 +3,21 @@ package incur
 
 import (
 	"os"
+	"path"
 	"strings"
 )
 
 // DetectRunner detects the package runner command from npm environment values.
 func DetectRunner(env map[string]string) string {
-	userAgent := envValue(env, "npm_config_user_agent")
-	execPath := envValue(env, "npm_execpath")
-	if strings.Contains(userAgent, "pnpm") || strings.Contains(execPath, "pnpm") {
+	// Only the product and executable identify the runner. Directory names
+	// like /home/ubuntu also contain "bun". Keep pnpm precedence over Bun.
+	product, _, _ := strings.Cut(envValue(env, "npm_config_user_agent"), "/")
+	executable := path.Base(strings.ReplaceAll(envValue(env, "npm_execpath"), `\`, "/"))
+	command, _, _ := strings.Cut(executable, ".")
+	if product == "pnpm" || command == "pnpm" || command == "pnpx" {
 		return "pnpx"
 	}
-	if strings.Contains(userAgent, "bun") || strings.Contains(execPath, "bun") {
+	if product == "bun" || command == "bun" || command == "bunx" {
 		return "bunx"
 	}
 	return "npx"

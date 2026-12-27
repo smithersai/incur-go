@@ -152,23 +152,50 @@ func InstallSkills(sourceDir string, opts InstallOptions) (*InstallResult, error
 	if err != nil {
 		return nil, err
 	}
-	for _, skill := range skills {
-		canonicalDir, err := skillChildDir(canonicalBase, skill.name)
+	if len(skills) == 0 {
+		return result, nil
+	}
+	if err := os.MkdirAll(canonicalBase, 0o755); err != nil {
+		return nil, err
+	}
+	resolvedBase, err := resolveSkillDir(canonicalBase)
+	if err != nil {
+		return nil, err
+	}
+	canonicalInfo, err := os.Stat(resolvedBase)
+	if err != nil {
+		return nil, err
+	}
+	sources, err := skillSourceDirs(skills)
+	if err != nil {
+		return nil, err
+	}
+
+	// Check the entire batch before replacing anything: a renamed skill
+	// could otherwise overwrite a later skill's source.
+	for i, skill := range skills {
+		// Do not recursively copy the staging directory into itself.
+		if rel, err := filepath.Rel(skill.dir, resolvedBase); !skill.root && err == nil && filepath.IsLocal(rel) {
+			return nil, fmt.Errorf("cannot install inside source skill %s", skill.dir)
+		}
+		target, err := skillChildDir(canonicalBase, skill.name)
 		if err != nil {
 			return nil, err
 		}
-		if err := rmForce(canonicalDir); err != nil {
-			return nil, err
+		if source := sources.at(target); source != "" {
+			if source != skill.dir {
+				return nil, fmt.Errorf("installing %q would delete source directory %s", skill.name, source)
+			}
+			skills[i].inPlace = true
 		}
-		if err := os.MkdirAll(canonicalDir, 0o755); err != nil {
-			return nil, err
-		}
-		if skill.root {
-			if err := copyFile(filepath.Join(skill.dir, "SKILL.md"), filepath.Join(canonicalDir, "SKILL.md")); err != nil {
+		skills[i].target = target
+	}
+	for _, skill := range skills {
+		canonicalDir := skill.target
+		if !skill.inPlace {
+			if err := replaceSkill(skill, canonicalBase); err != nil {
 				return nil, err
 			}
-		} else if err := copyDir(skill.dir, canonicalDir); err != nil {
-			return nil, err
 		}
 		result.Paths = append(result.Paths, canonicalDir)
 
@@ -184,7 +211,11 @@ func InstallSkills(sourceDir string, opts InstallOptions) (*InstallResult, error
 			if err != nil {
 				continue
 			}
-			if agentDir == canonicalDir {
+			// The agent may use a symlink to the shared skills directory.
+			if info, err := os.Stat(agentSkillsDir); err == nil && os.SameFile(info, canonicalInfo) {
+				continue
+			}
+			if sources.at(agentDir) != "" {
 				continue
 			}
 			if err := rmForce(agentDir); err != nil {
@@ -246,15 +277,92 @@ func RemoveSkill(name string, opts RemoveOptions) error {
 }
 
 type discoveredSkill struct {
-	name string
-	dir  string
-	root bool
+	name    string
+	dir     string
+	root    bool
+	target  string
+	inPlace bool
+}
+
+// Record each source and its ancestors once. Compare file identities to
+// account for symlinked parents and case-insensitive filesystems.
+type skillSources map[string]os.FileInfo
+
+func skillSourceDirs(skills []discoveredSkill) (skillSources, error) {
+	dirs := make(skillSources)
+	for _, skill := range skills {
+		for dir := skill.dir; dirs[dir] == nil; dir = filepath.Dir(dir) {
+			info, err := os.Stat(dir)
+			if err != nil {
+				return nil, err
+			}
+			dirs[dir] = info
+		}
+	}
+	return dirs, nil
+}
+
+func (dirs skillSources) at(target string) string {
+	// Removing a symlink removes only the link, so do not follow the leaf.
+	info, err := os.Lstat(target)
+	if err == nil && info.IsDir() {
+		for dir, source := range dirs {
+			if os.SameFile(info, source) {
+				return dir
+			}
+		}
+	}
+	return ""
+}
+
+func replaceSkill(skill discoveredSkill, base string) error {
+	// Finish copying before removing a working installation.
+	tmp, err := os.MkdirTemp(base, ".install-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	staged := filepath.Join(tmp, "skill")
+	if skill.root {
+		err = copyFile(filepath.Join(skill.dir, "SKILL.md"), filepath.Join(staged, "SKILL.md"))
+	} else {
+		err = copyDir(skill.dir, staged)
+	}
+	if err != nil {
+		return err
+	}
+	if err := rmForce(skill.target); err != nil {
+		return err
+	}
+	return os.Rename(staged, skill.target)
+}
+
+func resolveSkillDir(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
 }
 
 func discoverSkills(rootDir string) ([]discoveredSkill, error) {
+	if rootDir == "" {
+		return nil, fmt.Errorf("missing skill source directory")
+	}
 	out := []discoveredSkill{}
-	err := filepath.WalkDir(rootDir, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || !entry.IsDir() {
+	// WalkDir does not follow a symlink at its root.
+	root, err := resolveSkillDir(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			if path == root {
+				return fmt.Errorf("skill source is not a directory: %s", rootDir)
+			}
 			return nil
 		}
 		skillPath := filepath.Join(path, "SKILL.md")
@@ -262,12 +370,15 @@ func discoverSkills(rootDir string) ([]discoveredSkill, error) {
 			return nil
 		}
 		name := filepath.Base(path)
+		if path == root {
+			name = filepath.Base(rootDir)
+		}
 		if data, err := os.ReadFile(skillPath); err == nil {
 			if match := regexp.MustCompile(`(?m)^name:\s*"?([^"\n]+)"?`).FindSubmatch(data); len(match) > 1 {
 				name = string(match[1])
 			}
 		}
-		out = append(out, discoveredSkill{name: sanitizeName(name), dir: path, root: path == rootDir})
+		out = append(out, discoveredSkill{name: sanitizeName(name), dir: path, root: path == root})
 		return filepath.SkipDir
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
@@ -338,13 +449,20 @@ func copyFile(src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	out, err := os.Create(dst)
+	info, err := in.Stat()
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
 	_, err = io.Copy(out, in)
-	return err
+	closeErr := out.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
 }
 
 func copyDir(src, dst string) error {

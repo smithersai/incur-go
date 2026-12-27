@@ -74,6 +74,24 @@ func TestDetectRunnerPrecedenceAndExecPath(t *testing.T) {
 			want: "npx",
 		},
 		{
+			name: "ignores bun in the ubuntu home directory",
+			env: map[string]string{
+				"npm_config_user_agent": "npm/10.8.2 node/v20",
+				"npm_execpath":          "/home/ubuntu/.nvm/versions/node/v20/lib/node_modules/npm/bin/npm-cli.js",
+			},
+			want: "npx",
+		},
+		{
+			name: "ignores pnpm and bun in directory names without a user agent",
+			env:  map[string]string{"npm_execpath": "/home/ubuntu/pnpm-tools/npm-cli.js"},
+			want: "npx",
+		},
+		{
+			name: "Windows pnpm executable",
+			env:  map[string]string{"npm_execpath": `C:\Tools\pnpm.cmd`},
+			want: "pnpx",
+		},
+		{
 			name: "falls back to npx for yarn",
 			env:  map[string]string{"npm_config_user_agent": "yarn/1.22.0 npm/? node/v22.0.0"},
 			want: "npx",

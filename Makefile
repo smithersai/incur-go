@@ -13,9 +13,10 @@ test:
 
 # Compile test binaries without launching them. Useful on hosts where executable launch is blocked.
 test-compile:
-	@tmp=$$(mktemp -d); \
+	@set -e; tmp=$$(mktemp -d); \
 	trap 'rm -rf "$$tmp"' EXIT; \
-	for pkg in $$($(GO) list ./...); do \
+	packages=$$($(GO) list ./...); \
+	for pkg in $$packages; do \
 		name=$$(printf '%s' "$$pkg" | tr '/.' '__'); \
 		$(GO) test -c -o "$$tmp/$$name.test" "$$pkg"; \
 	done

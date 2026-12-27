@@ -69,8 +69,13 @@ func TestCliLLMSParity(t *testing.T) {
 		if err := cli.ServeWithOptions([]string{"auth", "--llms"}, ServeOptions{Stdout: &out}); err != nil {
 			t.Fatalf("ServeWithOptions() error = %v", err)
 		}
-		assertOutputContainsAll(t, out.String(), []string{"test auth auth login", "test auth auth logout"})
-		assertOutputNotContains(t, out.String(), []string{"ping"})
+		assertOutputContainsAll(t, out.String(), []string{"# test auth", "test auth login", "test auth logout"})
+		assertOutputNotContains(t, out.String(), []string{"ping", "auth auth"})
+		for _, argv := range [][]string{{"auth", "--llms-full"}, {"auth", "login", "--llms-full"}} {
+			full := serveSetup(t, cli, argv...)
+			assertOutputContainsAll(t, full, []string{"# test auth login"})
+			assertOutputNotContains(t, full, []string{"auth auth"})
+		}
 	})
 
 	t.Run("llms includes root command and hints", func(t *testing.T) {
