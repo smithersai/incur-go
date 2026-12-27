@@ -595,7 +595,7 @@ cli.Command("logs", &incur.CommandDef{
 
 Arguments, options, environment variables, and output are described with JSON Schema.
 
-The parser accepts only finite values for `number`. For large integer IDs, use integer literals in `Const` and `Enum` to preserve exact matches above 2⁵³.
+The parser accepts only finite values for `number`. For unsigned IDs above 2⁵³, use a `number` schema with `uint64` values in `Const` or `Enum`. Pass IDs as decimal integers to preserve every digit through `18446744073709551615`. Fractional and scientific notation use floating-point precision.
 
 ```go
 cli.Command("deploy", &incur.CommandDef{

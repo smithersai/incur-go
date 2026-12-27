@@ -50,3 +50,34 @@ func TestNonFiniteNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestUnsignedNumberOption(t *testing.T) {
+	const max = uint64(math.MaxUint64)
+	for _, field := range []*JSONSchema{
+		{Type: "number", Const: max},
+		{Type: "number", Enum: []any{max}},
+	} {
+		opts := ParseOptions{Options: contractObject(map[string]*JSONSchema{"id": field})}
+		for _, raw := range []string{"18446744073709551615", "+018446744073709551615", "18_446_744_073_709_551_615"} {
+			got, err := Parse([]string{"--id=" + raw}, opts)
+			if err != nil || got.Options["id"] != max {
+				t.Errorf("%s: got %#v, %v, want exact uint64", raw, got.Options["id"], err)
+			}
+		}
+		for _, raw := range []string{"18446744073709551614", "18446744073709551616", "18__446744073709551615"} {
+			_, err := Parse([]string{"--id=" + raw}, opts)
+			contractEqual(t, contractFields(t, err)[0].Path, "id")
+		}
+	}
+
+	opts := ParseOptions{Options: contractObject(map[string]*JSONSchema{"id": {Type: "number"}})}
+	for raw, want := range map[string]any{
+		"007":                  7,
+		"1_000":                1000.0,
+		"9223372036854775809":  uint64(1<<63 + 1),
+		"18446744073709551616": float64(1 << 64),
+		"1.5e20":               1.5e20,
+	} {
+		contractEqual(t, parsedContract(t, []string{"--id", raw}, opts).Options["id"], want)
+	}
+}

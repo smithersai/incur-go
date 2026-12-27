@@ -583,6 +583,15 @@ func coerceNumber(value any) (any, bool) {
 		}
 		n, err := strconv.ParseFloat(v, 64)
 		if err == nil && isNumber(n) {
+			// ParseFloat validates signs and separators. Above the safe integer
+			// range, recover decimal digits from the original token before
+			// rounding can merge adjacent unsigned IDs.
+			if n >= 1<<53 {
+				digits := strings.ReplaceAll(strings.TrimPrefix(v, "+"), "_", "")
+				if u, err := strconv.ParseUint(digits, 10, 64); err == nil {
+					return u, true
+				}
+			}
 			return n, true
 		}
 	}
