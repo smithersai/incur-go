@@ -2,6 +2,55 @@ package incur
 
 import "testing"
 
+func TestEnvValueNilVersusEmptyMap(t *testing.T) {
+	const key = "npm_config_user_agent"
+	const processValue = "pnpm/10.0.0 node/v22.0.0"
+	t.Setenv(key, processValue)
+	t.Setenv("npm_execpath", "")
+
+	cases := []struct {
+		name       string
+		env        map[string]string
+		wantValue  string
+		wantRunner string
+	}{
+		{
+			name:       "nil map reads the process environment",
+			env:        nil,
+			wantValue:  processValue,
+			wantRunner: "pnpx",
+		},
+		{
+			name:       "empty map ignores the process environment",
+			env:        map[string]string{},
+			wantValue:  "",
+			wantRunner: "npx",
+		},
+		{
+			name:       "map lacking the key ignores the process environment",
+			env:        map[string]string{"OTHER": "value"},
+			wantValue:  "",
+			wantRunner: "npx",
+		},
+		{
+			name:       "map value wins over the process environment",
+			env:        map[string]string{key: "bun/1.0.0"},
+			wantValue:  "bun/1.0.0",
+			wantRunner: "bunx",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := envValue(tc.env, key); got != tc.wantValue {
+				t.Errorf("envValue() = %q, want %q", got, tc.wantValue)
+			}
+			if got := DetectRunner(tc.env); got != tc.wantRunner {
+				t.Errorf("DetectRunner() = %q, want %q", got, tc.wantRunner)
+			}
+		})
+	}
+}
+
 func TestDetectRunner(t *testing.T) {
 	cases := []struct {
 		name string
