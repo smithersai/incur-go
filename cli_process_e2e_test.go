@@ -163,6 +163,73 @@ commands:
 		}
 		assertNoIncurArtifact(t, dir, defaultOutput)
 	})
+	t.Run("extra config arguments fail before touching either file", func(t *testing.T) {
+		dir := t.TempDir()
+		writeIncurFixture(t, dir, "first.yaml", "commands: []")
+		checkIncurProcess(t, binary, dir, []string{"gen", "first.yaml", "second.yaml"}, 2, "", usage)
+		assertNoIncurArtifact(t, dir, defaultOutput)
+	})
+
+	t.Run("reserved package name is rejected before schema loading", func(t *testing.T) {
+		dir := t.TempDir()
+		writeIncurFixture(t, dir, "incur.yaml", "package: func\ncommands:\n  - name: greet\n    args: missing.json\n")
+		checkIncurProcess(t, binary, dir, []string{"gen"}, 1, "", "invalid package name")
+		assertNoIncurArtifact(t, dir, defaultOutput)
+	})
+
+	t.Run("invalid handler syntax leaves the old output intact", func(t *testing.T) {
+		dir := t.TempDir()
+		writeIncurFixture(t, dir, defaultOutput, "previous generation")
+		writeIncurFixture(t, dir, "incur.yaml", "commands:\n  - name: greet\n    handler: 'Bad('\n")
+		checkIncurProcess(t, binary, dir, []string{"gen"}, 1, "", "format generated source")
+		if got := readIncurArtifact(t, dir, defaultOutput); got != "previous generation" {
+			t.Fatalf("output changed: %q", got)
+		}
+	})
+
+	t.Run("schema free commands keep registration order and infer handlers", func(t *testing.T) {
+		dir := t.TempDir()
+		writeIncurFixture(t, dir, "incur.yaml", "commands:\n  - name: start-job\n  - name: cancel-job\n")
+		checkIncurProcess(t, binary, dir, []string{"gen"}, 0, "", "")
+		source := readIncurArtifact(t, dir, defaultOutput)
+		first, second := strings.Index(source, "StartJobHandler"), strings.Index(source, "CancelJobHandler")
+		if first < 0 || second <= first || strings.Contains(source, "mustSchema") {
+			t.Fatalf("unexpected registration:\n%s", source)
+		}
+	})
+
+	t.Run("nested array schema and enum produce reusable declarations", func(t *testing.T) {
+		dir := t.TempDir()
+		writeIncurFixture(t, dir, "incur.yaml", "commands:\n  - name: list\n    output: page.json\n")
+		writeIncurFixture(t, dir, "page.json", `{"type":"object","properties":{"rows":{"type":"array","items":{"type":"object","properties":{"state":{"type":"string","enum":["in-progress","done"]}}}}}}`)
+		checkIncurProcess(t, binary, dir, []string{"gen"}, 0, "", "")
+		source := readIncurArtifact(t, dir, defaultOutput)
+		for _, want := range []string{"type ListOutputRowsItem struct", "[]ListOutputRowsItem", "type ListOutputRowsItemState string", "ListOutputRowsItemStateInProgress"} {
+			if !strings.Contains(source, want) {
+				t.Fatalf("missing %q:\n%s", want, source)
+			}
+		}
+	})
+
+	t.Run("two commands sharing a schema keep distinct argument types", func(t *testing.T) {
+		dir := t.TempDir()
+		writeIncurFixture(t, dir, "incur.yaml", "commands:\n  - name: get\n    args: id.json\n  - name: remove\n    args: id.json\n")
+		writeIncurFixture(t, dir, "id.json", `{"type":"object","properties":{"id":{"type":"integer"}}}`)
+		checkIncurProcess(t, binary, dir, []string{"gen"}, 0, "", "")
+		source := readIncurArtifact(t, dir, defaultOutput)
+		if strings.Count(source, "func mustSchema(") != 1 || !strings.Contains(source, "type GetArgs struct") || !strings.Contains(source, "type RemoveArgs struct") {
+			t.Fatalf("unexpected declarations:\n%s", source)
+		}
+	})
+
+	t.Run("an absent output parent is reported without falling back to default output", func(t *testing.T) {
+		dir := t.TempDir()
+		writeIncurFixture(t, dir, "incur.yaml", "output: missing/bindings.go\ncommands: []\n")
+		checkIncurProcess(t, binary, dir, []string{"generate"}, 1, "", "bindings.go")
+		assertNoIncurArtifact(t, dir, defaultOutput)
+		assertNoIncurArtifact(t, dir, "missing")
+	})
+
 }
 
 func buildIncurCLI(t *testing.T) string {
