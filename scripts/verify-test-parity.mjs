@@ -38,8 +38,20 @@ for (const file of files.sort()) {
 const ledger = fs.readFileSync(ledgerPath, 'utf8')
 const mapped = [...ledger.matchAll(/`(src\/[^`:]+):(\d+)`/g)].map((match) => `${match[1]}:${match[2]}`)
 
+if (current.length === 0) {
+  console.error('No TypeScript test invocations found under ' + referenceSrc)
+  process.exit(1)
+}
+
 const currentSet = new Set(current)
-const mappedSet = new Set(mapped)
+const mappedSet = new Set()
+for (const entry of mapped) {
+  if (mappedSet.has(entry)) {
+    console.error('Duplicate parity ledger entry: ' + entry)
+    process.exit(1)
+  }
+  mappedSet.add(entry)
+}
 const missing = current.filter((entry) => !mappedSet.has(entry))
 const stale = mapped.filter((entry) => !currentSet.has(entry))
 
