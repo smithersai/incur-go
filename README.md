@@ -1187,3 +1187,15 @@ PRs are welcome for bugs, parity gaps, docs, tests, and Go-specific improvements
 ## License
 
 MIT. See [LICENSE](./LICENSE).
+
+## Tested behavior
+
+A boolean option can override a true configuration default. The [command tests](cli_command_behavior_test.go) use an `echo` fixture to verify that `--no-upper` and `--upper=false` both turn the option off. They also check that aliases read the canonical command’s configuration.
+
+Run the linked tests from the repository root.
+
+```sh
+go test -p 1 -count=1 -run '^Test(SpaceSeparatedCommandExtendsMountedGroup|AliasInvocationLoadsCanonicalConfigSection|SchemaDoesNotTreatUnknownSubcommandAsGroupArgument|BooleanArgvTurnsOffConfigDefault|ParseKeepsOptionValuesThatLookLikeSyntax|ParseCoercesIntegerArrayAndLocatesBadItem)$' -v .
+```
+
+If you change a linked test, update this page in the same change. [How Smithers checks the links](https://github.com/smithersai/action/blob/2c1ef951d3fdb397325333f7c3a26429e5a315af/docs/impact.md)
