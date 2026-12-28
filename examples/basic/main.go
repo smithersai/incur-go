@@ -8,7 +8,9 @@ import (
 )
 
 func main() {
-	_ = newCLI().Serve(os.Args[1:])
+	if err := newCLI().Serve(os.Args[1:]); err != nil {
+		os.Exit(1)
+	}
 }
 
 func newCLI() *incur.Cli {
