@@ -19,7 +19,7 @@ const policyProxyUrl =
 const checkRunName = "smithers / ai-review";
 const checkRunTitle = "AI Code Review";
 
-const inputSchema = z.looseObject({
+export const inputSchema = z.looseObject({
   event: z.record(z.string(), z.any()).nullable().default(null),
   repository: z.record(z.string(), z.any()).nullable().default(null),
   pullRequest: z.record(z.string(), z.any()).nullable().default(null),
@@ -345,7 +345,7 @@ function resolveReviewTarget(input: Input): ReviewTarget {
   };
 }
 
-async function collectDiffContext(input: Input): Promise<DiffContext> {
+export async function collectDiffContext(input: Input): Promise<DiffContext> {
   const target = resolveReviewTarget(input);
   const owner = encodeURIComponent(target.owner);
   const repo = encodeURIComponent(target.repo);
@@ -436,7 +436,8 @@ async function collectDiffContext(input: Input): Promise<DiffContext> {
 
   const totalChangedLines = files.reduce((sum, file) => sum + file.changes, 0);
   const reviewedFiles = files.filter((file) => file.reviewable).length;
-  const skippedFiles = files.length - reviewedFiles;
+  const totalFiles = Math.max(files.length, firstInt([pullRequest.changed_files]) ?? 0);
+  const skippedFiles = totalFiles - reviewedFiles;
 
   return {
     owner: target.owner,
@@ -446,7 +447,7 @@ async function collectDiffContext(input: Input): Promise<DiffContext> {
     headSha,
     baseSha,
     files,
-    totalFiles: files.length,
+    totalFiles,
     reviewedFiles,
     skippedFiles,
     totalChangedLines,
@@ -591,13 +592,23 @@ function chunkArray<T>(items: T[], size: number): T[][] {
   return chunks;
 }
 
+// Removed, binary and pure-rename entries have no new lines to review.
+function countUnreviewedFiles(diff: DiffContext): number {
+  const uncollected = Math.max(0, diff.totalFiles - diff.files.length);
+  const skipped = diff.files.filter(
+    (file) => !file.reviewable && file.status !== "removed" && file.changes > 0,
+  ).length;
+  return uncollected + skipped;
+}
+
 function determineConclusion(
   findings: ReviewFinding[],
+  unreviewedFiles: number,
 ): "success" | "neutral" | "failure" {
   if (findings.some((finding) => finding.severity === "critical" || finding.severity === "major")) {
     return "failure";
   }
-  if (findings.length > 0) return "neutral";
+  if (findings.length > 0 || unreviewedFiles > 0) return "neutral";
   return "success";
 }
 
@@ -619,6 +630,8 @@ function buildSummary(
       `- [${finding.severity}/${finding.category}] \`${finding.filePath}:${finding.startLine}\` ${finding.message}`,
   );
 
+  const unreviewedFiles = countUnreviewedFiles(diff);
+
   return [
     `AI review for \`${diff.owner}/${diff.repo}#${diff.pullRequestNumber}\``,
     "",
@@ -626,6 +639,9 @@ function buildSummary(
     `Files changed: ${diff.totalFiles}`,
     `Files reviewed: ${diff.reviewedFiles}`,
     `Files skipped: ${diff.skippedFiles}`,
+    unreviewedFiles > 0
+      ? `Incomplete review: ${unreviewedFiles} changed file(s) were not reviewed.`
+      : null,
     `Findings: ${findings.length} (critical: ${counts.critical}, major: ${counts.major}, minor: ${counts.minor}, nit: ${counts.nit})`,
     "",
     review.summary ? `Reviewer summary: ${review.summary}` : null,
@@ -636,12 +652,12 @@ function buildSummary(
     .join("\n");
 }
 
-async function postCheckRun(
+export async function postCheckRun(
   diff: DiffContext,
   review: ReviewOutput,
 ) {
   const findings = normalizeFindings(diff, review);
-  const conclusion = determineConclusion(findings);
+  const conclusion = determineConclusion(findings, countUnreviewedFiles(diff));
   const summary = buildSummary(diff, review, findings, conclusion);
 
   const annotations: CheckRunAnnotation[] = findings.map((finding) => ({

@@ -17,7 +17,7 @@ const stackEndMarker = "<!-- smithers:stack:end -->";
 const generatedMarker = "<!-- smithers:pr-description:generated -->";
 const generatedCommentMarker = "<!-- smithers:pr-description:comment -->";
 
-const inputSchema = z.looseObject({
+export const inputSchema = z.looseObject({
   event: z.record(z.string(), z.any()).nullable().default(null),
   repository: z.record(z.string(), z.any()).nullable().default(null),
   pullRequest: z.record(z.string(), z.any()).nullable().default(null),
@@ -37,6 +37,7 @@ const diffFileSchema = z.object({
   deletions: z.number().int().nonnegative(),
   changes: z.number().int().nonnegative(),
   patch: z.string().nullable().default(null),
+  patchOmitted: z.boolean().default(false),
 });
 
 const commitContextSchema = z.object({
@@ -291,7 +292,7 @@ function truncateText(value: string, maxChars: number): string {
   return `${clipped}\n... [truncated]`;
 }
 
-async function collectDescriptionContext(input: Input): Promise<DescriptionContext> {
+export async function collectDescriptionContext(input: Input): Promise<DescriptionContext> {
   const target = resolveDescriptionTarget(input);
   const owner = encodeURIComponent(target.owner);
   const repo = encodeURIComponent(target.repo);
@@ -339,6 +340,7 @@ async function collectDescriptionContext(input: Input): Promise<DescriptionConte
       );
 
       let patch = asString(file.patch);
+      const patchOmitted = patch !== null && patchBudget <= 0;
       if (patch && patchBudget > 0) {
         patch = truncateText(patch, patchBudget);
         patchBudget = Math.max(0, patchBudget - patch.length);
@@ -353,6 +355,7 @@ async function collectDescriptionContext(input: Input): Promise<DescriptionConte
         deletions,
         changes,
         patch,
+        patchOmitted,
       };
     })
     .filter((value): value is DiffFile => value !== null);
@@ -400,12 +403,12 @@ async function collectDescriptionContext(input: Input): Promise<DescriptionConte
     headRef,
     files,
     commits,
-    totalFiles: files.length,
+    totalFiles: Math.max(files.length, firstInt([pullRequest.changed_files]) ?? 0),
     totalChangedLines,
   };
 }
 
-function buildDescriptionPrompt(context: DescriptionContext): string {
+export function buildDescriptionPrompt(context: DescriptionContext): string {
   const commitLines =
     context.commits.length > 0
       ? context.commits.map((commit) => {
@@ -419,10 +422,17 @@ function buildDescriptionPrompt(context: DescriptionContext): string {
       ? context.files.flatMap((file) => [
           `### ${file.path}`,
           `Status: ${file.status} | additions: ${file.additions} | deletions: ${file.deletions} | changes: ${file.changes}`,
-          file.patch ? `\`\`\`diff\n${file.patch}\n\`\`\`` : "_No patch available._",
+          file.patch
+            ? `\`\`\`diff\n${file.patch}\n\`\`\``
+            : file.patchOmitted
+              ? "_Patch omitted: context size limit reached._"
+              : "_No patch available._",
           "",
         ])
       : ["- No changed files were returned by the API."];
+
+  const omittedFiles = Math.max(0, context.totalFiles - context.files.length);
+  const omittedPatches = context.files.filter((file) => file.patchOmitted).length;
 
   return [
     "# Pull Request Description Generator",
@@ -450,6 +460,12 @@ function buildDescriptionPrompt(context: DescriptionContext): string {
     "",
     "Changed files:",
     "",
+    omittedFiles > 0
+      ? `Note: ${omittedFiles} of ${context.totalFiles} changed files are not listed (file limit). Say the description is partial.`
+      : null,
+    omittedPatches > 0
+      ? `Note: patches for ${omittedPatches} listed file(s) were omitted (context size limit). Do not guess their contents.`
+      : null,
     ...fileSections,
   ]
     .filter((line): line is string => line !== null)
@@ -627,13 +643,24 @@ async function hasGeneratedComment(context: DescriptionContext): Promise<boolean
   return false;
 }
 
-async function publishDescription(
+export async function publishDescription(
   context: DescriptionContext,
   generatedRaw: GeneratedDescription,
 ) {
   const generated = normalizeGeneratedDescription(generatedRaw, context);
   const generatedMarkdown = renderGeneratedMarkdown(generated);
-  const existingBody = context.pullRequestBody;
+  const owner = encodeURIComponent(context.owner);
+  const repo = encodeURIComponent(context.repo);
+  const repoPath = `/repos/${owner}/${repo}`;
+
+  // Refetch: the author may have edited the body while the description was
+  // being generated.
+  const current = await githubProxyRequest<Record<string, unknown>>({
+    method: "GET",
+    path: `${repoPath}/pulls/${context.pullRequestNumber}`,
+    installationId: context.installationId,
+  });
+  const existingBody = asString(current.body);
 
   if (hasGeneratedDescription(existingBody)) {
     return {
@@ -645,10 +672,6 @@ async function publishDescription(
       generatedMarkdown,
     };
   }
-
-  const owner = encodeURIComponent(context.owner);
-  const repo = encodeURIComponent(context.repo);
-  const repoPath = `/repos/${owner}/${repo}`;
 
   if (isMinimalPrBody(existingBody)) {
     const body = injectGeneratedDescription(existingBody, generatedMarkdown);
