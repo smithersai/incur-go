@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestCliHTTPHandlerParity(t *testing.T) {
@@ -550,4 +551,48 @@ type assertErr string
 
 func (e assertErr) Error() string {
 	return string(e)
+}
+
+func TestHTTPCommandBodyValidationBeforeExecution(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body io.Reader
+		want string
+	}{
+		{"empty", nil, "query"},
+		{"blank", strings.NewReader(" \n"), "query"},
+		{"object overrides query", strings.NewReader(`{"name":"body"}`), "body"},
+		{"malformed", strings.NewReader(`{"name":`), ""},
+		{"trailing data", strings.NewReader(`{} {}`), ""},
+		{"array", strings.NewReader(`[]`), ""},
+		{"null", strings.NewReader(`null`), ""},
+		{"read failure after valid object", io.MultiReader(strings.NewReader(`{"name":"partial"}`), iotest.ErrReader(io.ErrUnexpectedEOF)), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cli := New("test")
+			called := false
+			cli.Command("update", &CommandDef{
+				OptionsSchema: &JSONSchema{Type: "object", Properties: map[string]*JSONSchema{"name": {Type: "string"}}},
+				Handler: func(ctx *CommandContext) (any, error) {
+					called = true
+					return ctx.Options["name"], nil
+				},
+			})
+			resp := cli.Fetch(mustRequest(t, "POST", "/update?name=query", tc.body))
+			defer resp.Body.Close()
+			var body map[string]any
+			if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			assertHTTPBody(t, body, tc.want != "", "update")
+			if tc.want == "" {
+				failure, ok := body["error"].(map[string]any)
+				if called || resp.StatusCode != 400 || !ok || failure["code"] != "PARSE_ERROR" {
+					t.Fatalf("called = %v, response = %d %#v", called, resp.StatusCode, body)
+				}
+			} else if !called || resp.StatusCode != 200 || body["data"] != tc.want {
+				t.Fatalf("called = %v, response = %d %#v", called, resp.StatusCode, body)
+			}
+		})
+	}
 }

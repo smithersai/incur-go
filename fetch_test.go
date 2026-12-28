@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestFetchParseArgv(t *testing.T) {
@@ -686,4 +687,22 @@ func writeFetchJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+func TestFetchStreamFailureAfterChunk(t *testing.T) {
+	cli := New("test")
+	cli.Command("api", &CommandDef{FetchHandler: func(r *http.Request) *http.Response {
+		resp := responseWithBody(200, "application/x-ndjson", "")
+		resp.Body = io.NopCloser(io.MultiReader(strings.NewReader("1\n"), iotest.ErrReader(io.ErrUnexpectedEOF)))
+		return resp
+	}})
+	var out strings.Builder
+	err := cli.ServeWithOptions([]string{"api", "--format", "jsonl"}, ServeOptions{Stdout: &out})
+	if err == nil || !strings.Contains(err.Error(), io.ErrUnexpectedEOF.Error()) {
+		t.Fatalf("ServeWithOptions() = %v, output = %s", err, out.String())
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"type":"chunk"`) || !strings.Contains(lines[1], `"type":"error"`) {
+		t.Fatalf("expected one chunk and a terminal error, got %s", out.String())
+	}
 }

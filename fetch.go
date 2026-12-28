@@ -284,6 +284,7 @@ func IsStreamingResponse(resp *http.Response) bool {
 }
 
 // ParseStreamingResponse parses an NDJSON response into a channel.
+// If scanning fails, the last item is the error, following the command stream contract.
 func ParseStreamingResponse(resp *http.Response) (<-chan any, error) {
 	out := make(chan any)
 	if resp == nil {
@@ -305,6 +306,9 @@ func ParseStreamingResponse(resp *http.Response) (<-chan any, error) {
 			} else {
 				out <- string(line)
 			}
+		}
+		if err := scanner.Err(); err != nil {
+			out <- err
 		}
 	}()
 	return out, nil
@@ -348,31 +352,12 @@ func (c *Cli) Handler() http.Handler {
 			return
 		}
 
-		options := map[string]any{}
-		for key, values := range r.URL.Query() {
-			if len(values) == 1 {
-				options[key] = values[0]
-			} else {
-				items := make([]any, len(values))
-				for i := range values {
-					items[i] = values[i]
-				}
-				options[key] = items
-			}
-		}
-		if r.Body != nil {
-			body, _ := io.ReadAll(r.Body)
-			if len(bytes.TrimSpace(body)) > 0 {
-				var parsed map[string]any
-				if json.Unmarshal(body, &parsed) == nil {
-					for key, value := range parsed {
-						options[key] = value
-					}
-				}
-			}
-		}
-
 		command := c.httpCommandName(resolved)
+		options, err := httpCommandOptions(r)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, httpEnvelope(resultFromError(err), command, time.Since(start), c.name))
+			return
+		}
 		result, err := Execute(resolved.entry.Def, ExecuteOptions{
 			Mode:        ParseModeSplit,
 			Args:        resolved.rest,
@@ -396,6 +381,43 @@ func (c *Cli) Handler() http.Handler {
 		}
 		writeJSON(w, httpStatus(result), httpEnvelope(result, command, time.Since(start), c.name))
 	})
+}
+
+func readRequestBody(r *http.Request) ([]byte, error) {
+	if r.Body == nil {
+		return nil, nil
+	}
+	return io.ReadAll(r.Body)
+}
+
+func httpCommandOptions(r *http.Request) (map[string]any, error) {
+	options := map[string]any{}
+	for key, values := range r.URL.Query() {
+		if len(values) == 1 {
+			options[key] = values[0]
+		} else {
+			items := make([]any, len(values))
+			for i := range values {
+				items[i] = values[i]
+			}
+			options[key] = items
+		}
+	}
+	body, err := readRequestBody(r)
+	if err != nil {
+		return nil, NewParseError(ParseErrorOptions{Message: "Could not read request body.", Cause: err})
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return options, nil
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(body, &parsed); err != nil || parsed == nil {
+		return nil, NewParseError(ParseErrorOptions{Message: "Request body must be a JSON object.", Cause: err})
+	}
+	for key, value := range parsed {
+		options[key] = value
+	}
+	return options, nil
 }
 
 // Fetch runs the CLI HTTP handler against req and returns a response.
@@ -566,78 +588,24 @@ func isMCPHTTPRequest(r *http.Request) bool {
 }
 
 func (c *Cli) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		JSONRPC string          `json:"jsonrpc"`
-		ID      any             `json:"id"`
-		Method  string          `json:"method"`
-		Params  json.RawMessage `json:"params"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"jsonrpc": "2.0",
-			"error":   map[string]any{"code": -32700, "message": err.Error()},
-		})
+	data, err := readRequestBody(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, rpcErrorResponse(nil, -32700, "parse error"))
 		return
 	}
-	if req.ID == nil || strings.HasPrefix(req.Method, "notifications/") {
+	req, invalid := decodeRPCRequest(data)
+	if invalid != nil {
+		writeJSON(w, http.StatusBadRequest, invalid)
+		return
+	}
+	server := mcpServer{name: c.name, version: c.version, cli: c}
+	resp := server.dispatch(req, nil)
+	if resp == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
-	switch req.Method {
-	case "initialize":
+	if req.Method == "initialize" {
 		w.Header().Set("mcp-session-id", "incur-session")
-		resp["result"] = map[string]any{
-			"protocolVersion": "2024-11-05",
-			"serverInfo":      map[string]any{"name": c.name, "version": c.version},
-			"capabilities":    map[string]any{"tools": map[string]any{}},
-		}
-	case "tools/list":
-		tools := collectToolsWithMiddleware(c.commands, nil, c.middlewares)
-		items := []map[string]any{}
-		for _, tool := range tools {
-			items = append(items, map[string]any{
-				"name":        tool.Name,
-				"description": tool.Description,
-				"inputSchema": schemaToMap(tool.InputSchema),
-			})
-		}
-		resp["result"] = map[string]any{"tools": items}
-	case "tools/call":
-		var params struct {
-			Name      string         `json:"name"`
-			Arguments map[string]any `json:"arguments"`
-		}
-		_ = json.Unmarshal(req.Params, &params)
-		var found *ToolEntry
-		for _, tool := range collectToolsWithMiddleware(c.commands, nil, c.middlewares) {
-			if tool.Name == params.Name {
-				copied := tool
-				found = &copied
-				break
-			}
-		}
-		if found == nil {
-			resp["error"] = map[string]any{"code": -32602, "message": "unknown tool"}
-			writeJSON(w, http.StatusOK, resp)
-			return
-		}
-		result, err := CallTool(found, params.Arguments, CallToolOptions{
-			Name:        c.name,
-			Version:     c.version,
-			Middlewares: found.Middlewares,
-			EnvSchema:   c.envSchema,
-			VarsSchema:  c.varsSchema,
-		})
-		if err != nil {
-			resp["error"] = map[string]any{"code": -32000, "message": err.Error()}
-		} else {
-			resp["result"] = result
-		}
-	case "ping":
-		resp["result"] = map[string]any{}
-	default:
-		resp["error"] = map[string]any{"code": -32601, "message": "method not found"}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

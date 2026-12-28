@@ -424,6 +424,8 @@ GET  /users/42                -> my-cli users 42
 POST /users { "name": "Bob" } -> my-cli users --name Bob
 ```
 
+Body fields override matching query parameters. Send one JSON object or leave the body empty. An unreadable body, malformed JSON, or a non-object value returns HTTP 400 with `PARSE_ERROR` before the command runs.
+
 Responses use the same JSON envelope as `--full-output --format json`:
 
 ```json
@@ -437,10 +439,12 @@ Responses use the same JSON envelope as `--full-output --format json`:
 The HTTP handler automatically exposes an MCP endpoint at `/mcp`. Non-`/mcp` paths keep routing to CLI commands.
 
 ```txt
-POST /mcp  { "jsonrpc": "2.0", "method": "initialize", ... }
-POST /mcp  { "jsonrpc": "2.0", "method": "tools/list", ... }
-POST /mcp  { "jsonrpc": "2.0", "method": "tools/call", "params": { "name": "users", ... } }
+POST /mcp  { "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }
+POST /mcp  { "jsonrpc": "2.0", "id": 2, "method": "tools/list" }
+POST /mcp  { "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "users", "arguments": { "limit": 5 } } }
 ```
+
+Both HTTP and stdio require JSON-RPC 2.0. MCP tool names join command segments with underscores. If `project get` and `project_get` are both registered, `CollectTools` and `tools/list` omit the ambiguous name and `tools/call` returns `-32602` without running either command. Rename one command to expose both through MCP.
 
 ## Walkthrough
 
@@ -709,7 +713,7 @@ $ my-cli logs
 # line: done
 ```
 
-With `--format json`, chunks are buffered into a JSON array. With `--format jsonl`, each chunk is emitted as a record and the stream ends with a `done` record.
+With `--format json`, chunks are buffered into a JSON array. With `--format jsonl`, each chunk is emitted as a record and a successful stream ends with a `done` record. If a fetch response fails while reading NDJSON, `ParseStreamingResponse` emits the error as its final channel item and the CLI ends the stream with an `error` record.
 
 You can yield a final CTA or an error:
 

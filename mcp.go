@@ -3,6 +3,7 @@ package incur
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -89,156 +90,185 @@ func ServeMCP(name, version string, commands map[string]*CommandEntry, opts MCPO
 	if writer == nil {
 		writer = os.Stdout
 	}
-	tools := CollectTools(commands, nil)
-	if opts.Cli != nil {
-		tools = collectToolsWithMiddleware(opts.Cli.commands, nil, opts.Cli.middlewares)
-	}
-	toolMap := map[string]ToolEntry{}
-	for _, tool := range tools {
-		toolMap[tool.Name] = tool
-	}
-
+	server := mcpServer{name: name, version: version, commands: commands, cli: opts.Cli}
+	encoder := json.NewEncoder(writer)
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
 			continue
 		}
-		var raw json.RawMessage
-		if err := json.Unmarshal([]byte(line), &raw); err != nil {
-			writeRPCError(writer, nil, -32700, "parse error")
-			continue
+		req, resp := decodeRPCRequest(line)
+		if resp == nil {
+			resp = server.dispatch(req, encoder)
 		}
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-			writeRPCError(writer, nil, -32600, "invalid request")
-			continue
-		}
-		var id any
-		_, hasID := fields["id"]
-		if hasID {
-			_ = json.Unmarshal(fields["id"], &id)
-		}
-		var req rpcRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			writeRPCError(writer, id, -32600, "invalid request")
-			continue
-		}
-		req.ID = id
-		if req.JSONRPC != "2.0" || req.Method == "" {
-			writeRPCError(writer, req.ID, -32600, "invalid request")
-			continue
-		}
-		if !hasID || strings.HasPrefix(req.Method, "notifications/") {
-			continue
-		}
-		var result any
-		var rpcErr any
-		switch req.Method {
-		case "initialize":
-			result = map[string]any{
-				"protocolVersion": "2024-11-05",
-				"serverInfo": map[string]any{
-					"name":    name,
-					"version": version,
-				},
-				"capabilities": map[string]any{"tools": map[string]any{}},
-			}
-		case "tools/list":
-			list := []map[string]any{}
-			for _, tool := range tools {
-				list = append(list, map[string]any{
-					"name":        tool.Name,
-					"description": tool.Description,
-					"inputSchema": schemaToMap(tool.InputSchema),
-				})
-			}
-			result = map[string]any{"tools": list}
-		case "tools/call":
-			var params struct {
-				Name      string         `json:"name"`
-				Arguments map[string]any `json:"arguments"`
-				Meta      struct {
-					ProgressToken any `json:"progressToken"`
-				} `json:"_meta"`
-			}
-			_ = json.Unmarshal(req.Params, &params)
-			tool, ok := toolMap[params.Name]
-			if !ok {
-				rpcErr = map[string]any{"code": -32602, "message": "unknown tool: " + params.Name}
-				break
-			}
-			callOpts := CallToolOptions{Name: name, Version: version, Middlewares: tool.Middlewares}
-			if opts.Cli != nil {
-				callOpts.EnvSchema = opts.Cli.envSchema
-				callOpts.VarsSchema = opts.Cli.varsSchema
-			}
-			var progress progressFunc
-			if params.Meta.ProgressToken != nil {
-				progress = func(progress int, chunk any) error {
-					message, err := json.Marshal(chunk)
-					if err != nil {
-						return err
-					}
-					notification := map[string]any{
-						"jsonrpc": "2.0",
-						"method":  "notifications/progress",
-						"params": map[string]any{
-							"progressToken": params.Meta.ProgressToken,
-							"progress":      progress,
-							"message":       string(message),
-						},
-					}
-					data, err := json.Marshal(notification)
-					if err != nil {
-						return err
-					}
-					_, err = fmt.Fprintln(writer, string(data))
-					return err
-				}
-			}
-			call, err := callTool(&tool, params.Arguments, callOpts, progress)
-			if err != nil {
-				rpcErr = map[string]any{"code": -32000, "message": err.Error()}
-				break
-			}
-			result = call
-		case "ping":
-			result = map[string]any{}
-		default:
-			if rpcErr == nil {
-				rpcErr = map[string]any{"code": -32601, "message": "method not found"}
+		if resp != nil {
+			if err := encoder.Encode(resp); err != nil {
+				return err
 			}
 		}
-		resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
-		if rpcErr != nil {
-			resp["error"] = rpcErr
-		} else {
-			resp["result"] = result
-		}
-		data, _ := json.Marshal(resp)
-		_, _ = fmt.Fprintln(writer, string(data))
 	}
 	return scanner.Err()
 }
 
-func writeRPCError(writer io.Writer, id any, code int, message string) {
-	resp := map[string]any{
+func rpcErrorResponse(id any, code int, message string) map[string]any {
+	return map[string]any{
 		"jsonrpc": "2.0",
 		"id":      id,
 		"error":   map[string]any{"code": code, "message": message},
 	}
-	data, err := json.Marshal(resp)
-	if err != nil {
-		return
-	}
-	_, _ = fmt.Fprintln(writer, string(data))
 }
 
-// CollectTools recursively collects leaf commands as MCP tools.
+// Decode exactly one request. Keep numeric IDs intact when echoing them.
+func decodeRPCRequest(data []byte) (rpcRequest, map[string]any) {
+	var req rpcRequest
+	if !json.Valid(data) {
+		return req, rpcErrorResponse(nil, -32700, "parse error")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	err := decoder.Decode(&req)
+	switch req.ID.(type) {
+	case nil, string, json.Number:
+	default:
+		return req, rpcErrorResponse(nil, -32600, "invalid request")
+	}
+	if err != nil || req.JSONRPC != "2.0" || req.Method == "" {
+		return req, rpcErrorResponse(req.ID, -32600, "invalid request")
+	}
+	return req, nil
+}
+
+type mcpServer struct {
+	name, version string
+	commands      map[string]*CommandEntry
+	cli           *Cli
+	registry      *toolRegistry
+}
+
+func (s *mcpServer) tools() *toolRegistry {
+	if s.registry == nil {
+		commands := s.commands
+		var middlewares []MiddlewareFunc
+		if s.cli != nil {
+			commands, middlewares = s.cli.commands, s.cli.middlewares
+		}
+		s.registry = newToolRegistry(commands, nil, middlewares)
+	}
+	return s.registry
+}
+
+func (s *mcpServer) dispatch(req rpcRequest, notifications *json.Encoder) map[string]any {
+	if req.ID == nil || strings.HasPrefix(req.Method, "notifications/") {
+		return nil
+	}
+
+	resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
+	switch req.Method {
+	case "initialize":
+		resp["result"] = map[string]any{
+			"protocolVersion": "2024-11-05",
+			"serverInfo":      map[string]any{"name": s.name, "version": s.version},
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+		}
+	case "tools/list":
+		items := []map[string]any{}
+		for _, tool := range s.tools().entries {
+			items = append(items, map[string]any{
+				"name":        tool.Name,
+				"description": tool.Description,
+				"inputSchema": schemaToMap(tool.InputSchema),
+			})
+		}
+		resp["result"] = map[string]any{"tools": items}
+	case "tools/call":
+		var params struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+			Meta      struct {
+				ProgressToken any `json:"progressToken"`
+			} `json:"_meta"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil || params.Name == "" {
+			return rpcErrorResponse(req.ID, -32602, "invalid tool parameters")
+		}
+		var arguments map[string]any
+		if params.Arguments != nil && (json.Unmarshal(params.Arguments, &arguments) != nil || arguments == nil) {
+			return rpcErrorResponse(req.ID, -32602, "tool arguments must be an object")
+		}
+		tool, ok := s.tools().byName[params.Name]
+		if !ok {
+			return rpcErrorResponse(req.ID, -32602, "unknown tool: "+params.Name)
+		}
+		if tool == nil {
+			return rpcErrorResponse(req.ID, -32602, "ambiguous tool: "+params.Name)
+		}
+		opts := CallToolOptions{Name: s.name, Version: s.version, Middlewares: tool.Middlewares}
+		if s.cli != nil {
+			opts.EnvSchema = s.cli.envSchema
+			opts.VarsSchema = s.cli.varsSchema
+		}
+		var progress progressFunc
+		if notifications != nil && params.Meta.ProgressToken != nil {
+			progress = func(progress int, chunk any) error {
+				message, err := json.Marshal(chunk)
+				if err != nil {
+					return err
+				}
+				return notifications.Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"method":  "notifications/progress",
+					"params": map[string]any{
+						"progressToken": params.Meta.ProgressToken,
+						"progress":      progress,
+						"message":       string(message),
+					},
+				})
+			}
+		}
+		result, err := callTool(tool, arguments, opts, progress)
+		if err != nil {
+			return rpcErrorResponse(req.ID, -32000, err.Error())
+		}
+		resp["result"] = result
+	case "ping":
+		resp["result"] = map[string]any{}
+	default:
+		return rpcErrorResponse(req.ID, -32601, "method not found")
+	}
+	return resp
+}
+
+// CollectTools recursively collects leaf commands with unambiguous MCP names.
 func CollectTools(commands map[string]*CommandEntry, prefix []string) []ToolEntry {
-	return collectToolsWithMiddleware(commands, prefix, nil)
+	return newToolRegistry(commands, prefix, nil).entries
+}
+
+type toolRegistry struct {
+	entries []ToolEntry
+	byName  map[string]*ToolEntry
+}
+
+func newToolRegistry(commands map[string]*CommandEntry, prefix []string, middlewares []MiddlewareFunc) *toolRegistry {
+	all := collectToolsWithMiddleware(commands, prefix, middlewares)
+	byName := make(map[string]*ToolEntry, len(all))
+	for i := range all {
+		name := all[i].Name
+		if _, seen := byName[name]; seen {
+			// A nil entry keeps the name ambiguous even if more commands collide.
+			byName[name] = nil
+			continue
+		}
+		byName[name] = &all[i]
+	}
+	entries := make([]ToolEntry, 0, len(byName))
+	for _, tool := range all {
+		if byName[tool.Name] != nil {
+			entries = append(entries, tool)
+		}
+	}
+	return &toolRegistry{entries: entries, byName: byName}
 }
 
 func collectToolsWithMiddleware(commands map[string]*CommandEntry, prefix []string, middlewares []MiddlewareFunc) []ToolEntry {
