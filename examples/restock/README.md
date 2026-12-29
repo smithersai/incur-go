@@ -44,8 +44,11 @@ supplier: calder-tea
 totalCents: 68280
 ```
 
-Planning changes nothing. The `planId` is a hash of the drafted order, so it stays
-valid only while planning again would give the same order.
+Planning changes nothing. The `planId` is a hash of the drafted order and the number
+of orders already placed, so it stays valid only while planning again would give the
+same `planId`. Placing an order with any supplier makes every other unsubmitted plan
+stale, even if its stock has not changed. To order from several suppliers, plan and
+submit one at a time.
 
 ## Recover from a stale plan
 

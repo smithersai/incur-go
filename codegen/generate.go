@@ -208,10 +208,26 @@ func writeStruct(b *bytes.Buffer, name string, schema *incur.JSONSchema, seen ma
 		for _, key := range schema.PropertyNames() {
 			field := schema.Properties[key]
 			_, isRequired := required[key]
-			fmt.Fprintf(b, "\t%s %s `json:%q`\n", exportedName(key), goFieldType(name, key, field, isRequired), key+",omitempty")
+			fmt.Fprintf(b, "\t%s %s `json:%q`\n", exportedName(key), goFieldType(name, key, field, isRequired), jsonFieldTag(key, field, isRequired))
 		}
 	}
 	b.WriteString("}\n")
+}
+
+// jsonFieldTag returns the json tag value for a property. A required property is
+// always written, even when it holds a zero value such as false or 0.
+func jsonFieldTag(key string, schema *incur.JSONSchema, required bool) string {
+	switch {
+	case required && key == "-":
+		return "-," // A bare "-" would tell encoding/json to skip the field.
+	case required:
+		return key
+	case isObjectSchema(schema):
+		// omitempty never drops a struct, so an unset object needs omitzero.
+		return key + ",omitempty,omitzero"
+	default:
+		return key + ",omitempty"
+	}
 }
 
 func writeEnum(b *bytes.Buffer, name string, values []any, seen map[string]bool) {

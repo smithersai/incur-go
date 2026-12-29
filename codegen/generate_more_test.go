@@ -1,8 +1,11 @@
 package codegen
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -162,11 +165,94 @@ func TestGenerateWritesDefaultOutput(t *testing.T) {
 	}
 }
 
+func TestGeneratedZeroValuesKeepRequiredKeys(t *testing.T) {
+	schema := filepath.Join(t.TempDir(), "schema.json")
+	if err := os.WriteFile(schema, []byte(`{
+		"type": "object",
+		"properties": {
+			"enabled": { "type": "boolean" },
+			"count": { "type": "integer" },
+			"name": { "type": "string" },
+			"nullable": { "type": ["string", "null"] },
+			"limits": {
+				"type": "object",
+				"properties": { "max": { "type": "integer" } },
+				"required": ["max"]
+			},
+			"-": { "type": "boolean" },
+			"note": { "type": "string" },
+			"tags": { "type": "array", "items": { "type": "string" } },
+			"profile": {
+				"type": "object",
+				"properties": { "email": { "type": "string" } },
+				"required": ["email"]
+			}
+		},
+		"required": ["enabled", "count", "name", "nullable", "limits", "-"]
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src, err := GenerateSource(&Config{
+		Package:  "main",
+		Commands: []CommandConfig{{Name: "run", Output: schema, Handler: "Run"}},
+	})
+	if err != nil {
+		t.Fatalf("GenerateSource() error = %v", err)
+	}
+	// Compile the generated type so the assertion exercises encoding/json
+	// with the actual field types and tags emitted by GenerateSource.
+	dir := filepath.Dir(schema)
+	generated := filepath.Join(dir, "generated.go")
+	if err := os.WriteFile(generated, src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	consumer := filepath.Join(dir, "consumer.go")
+	const program = `package main
+import (
+ "encoding/json"
+ "os"
+ incur "github.com/smithersai/incur"
+)
+func Run(*incur.CommandContext) (any, error) { return RunOutput{}, nil }
+func main() {
+ if err := json.NewEncoder(os.Stdout).Encode(RunOutput{}); err != nil { panic(err) }
+}
+`
+	if err := os.WriteFile(consumer, []byte(program), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "go", "run", "-buildvcs=false", "-mod=readonly", generated, consumer)
+	data, err := cmd.Output()
+	if err != nil {
+		if status, ok := err.(*exec.ExitError); ok {
+			t.Logf("compiler output: %s", status.Stderr)
+		}
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	// The optional note, tags and profile are unset, so they are left out.
+	want := map[string]any{
+		"enabled":  false,
+		"count":    0.0,
+		"name":     "",
+		"nullable": nil,
+		"limits":   map[string]any{"max": 0.0},
+		"-":        false,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("zero RunOutput = %s, want %#v\n%s", data, want, src)
+	}
+}
+
 func TestConfigPath(t *testing.T) {
 	if got := ConfigPath("/tmp/project", "incur.yaml"); got != filepath.Join("/tmp/project", "incur.yaml") {
 		t.Fatalf("ConfigPath() = %q", got)
 	}
-	abs := filepath.Join(string(filepath.Separator), "tmp", "incur.yaml")
+	// A rooted path without a drive letter is not absolute on Windows.
+	abs := filepath.Join(t.TempDir(), "incur.yaml")
 	if got := ConfigPath("/tmp/project", abs); got != abs {
 		t.Fatalf("ConfigPath(abs) = %q", got)
 	}

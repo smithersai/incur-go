@@ -335,6 +335,67 @@ func TestDereferenceCircularParity(t *testing.T) {
 	})
 }
 
+func TestDereferenceCircularThroughAlias(t *testing.T) {
+	// Slices are walked in order, so the start ref is always resolved first.
+	for _, start := range []string{"#/1/Node", "#/1/NodeAlias"} {
+		t.Run(start, func(t *testing.T) {
+			newSpec := func() any {
+				return []any{
+					map[string]any{"$ref": start},
+					map[string]any{
+						"Node": map[string]any{
+							"type":       "object",
+							"properties": map[string]any{"child": map[string]any{"$ref": "#/1/NodeAlias"}},
+						},
+						"NodeAlias": map[string]any{"$ref": "#/1/Node"},
+					},
+				}
+			}
+			spec := newSpec()
+			result := mustDereference(t, spec).([]any)
+			assertDeepEqual(t, spec, newSpec())
+
+			root := result[0].(map[string]any)
+			child := root["properties"].(map[string]any)["child"].(map[string]any)
+			if child["type"] != "object" {
+				t.Fatalf("child type = %#v, want the full Node schema", child["type"])
+			}
+			alias := result[1].(map[string]any)["NodeAlias"].(map[string]any)
+			root["marker"] = "same"
+			if child["marker"] != "same" || alias["marker"] != "same" {
+				t.Fatalf("child and alias do not share identity with root")
+			}
+		})
+	}
+}
+
+func TestDereferenceAliasLoopWithoutTarget(t *testing.T) {
+	result := mustDereference(t, map[string]any{
+		"a": map[string]any{"$ref": "#/b"},
+		"b": map[string]any{"$ref": "#/c"},
+		"c": map[string]any{"$ref": "#/b"},
+	})
+	assertDeepEqual(t, result, map[string]any{
+		"a": map[string]any{},
+		"b": map[string]any{},
+		"c": map[string]any{},
+	})
+}
+
+func TestDereferenceArrayContainingItself(t *testing.T) {
+	result := mustDereference(t, map[string]any{
+		"items": []any{"leaf", map[string]any{"$ref": "#/items"}},
+	}).(map[string]any)
+	nested := result["items"].([]any)[1].([]any)
+	if nested[0] != "leaf" {
+		t.Fatalf("nested[0] = %#v, want leaf", nested[0])
+	}
+	nested[0] = "same"
+	if nested[1].([]any)[0] != "same" {
+		t.Fatalf("circular array does not point to itself")
+	}
+}
+
 func mustDereference(t *testing.T, root any) any {
 	t.Helper()
 	result, err := Dereference(root)
