@@ -310,6 +310,7 @@ func (r *openAPIResolver) resolve(kind string, value any, doc *openAPIDocument) 
 }
 
 func (r *openAPIResolver) follow(kind string, value any, doc *openAPIDocument, hops *int) (openAPINode, error) {
+	var seen map[uintptr]bool
 	for {
 		if _, ok := value.(bool); ok && kind == "schemas" {
 			return openAPINode{doc: doc}, nil
@@ -325,9 +326,19 @@ func (r *openAPIResolver) follow(kind string, value any, doc *openAPIDocument, h
 		if !ok || ref == "" || kind == "pathItems" && hasOwnPathFields(fields) {
 			return openAPINode{fields: fields, doc: doc}, nil
 		}
-		if *hops++; *hops > maxOpenAPIRefHops {
+		// A pure alias cycle has no concrete fields. A long acyclic chain
+		// may still point to a real schema, so never silently erase its type.
+		id := reflect.ValueOf(fields).Pointer()
+		if seen[id] {
 			return openAPINode{doc: doc}, nil
 		}
+		if *hops++; *hops > maxOpenAPIRefHops {
+			return openAPINode{}, fmt.Errorf("openapi: reference depth exceeds %d", maxOpenAPIRefHops)
+		}
+		if seen == nil {
+			seen = make(map[uintptr]bool)
+		}
+		seen[id] = true
 		var err error
 		if value, doc, err = r.lookup(kind, ref, doc, hops); err != nil {
 			return openAPINode{}, fmt.Errorf("openapi: cannot resolve $ref %q: %w", ref, err)
