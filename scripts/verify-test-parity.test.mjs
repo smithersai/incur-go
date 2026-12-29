@@ -41,3 +41,20 @@ test('a line move reports both the missing and stale coordinates', (t) => {
   assert.equal(result.status, 1)
   assert.match(result.stderr, /missing=1 stale=1/)
 })
+
+test('ignores a regular expression call and a commented-out case', (t) => {
+  const result = run(t, row, [
+    "it('exits', () => {",
+    "  expect(/ok/.test(out)).toBe(true)",
+    "  // test('skipped', () => {})",
+    "})",
+  ].join('\n'))
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /matches 1 current/)
+})
+
+test('tracks the line where a chained parameterized case starts', (t) => {
+  const result = run(t, row, "  test.concurrent.each([1])('value', () => {})")
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /matches 1 current/)
+})

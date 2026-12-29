@@ -25,7 +25,9 @@ function walk(dir) {
 
 walk(referenceSrc)
 
-const testLine = /\b(?:test|it)(?:\.[A-Za-z]+)?\s*\(/
+// The ledger records the starting line of each standalone declaration.
+// A method call inside an assertion, such as /ok/.test(output), adds no case.
+const testLine = /^\s*(?:test|it)(?:\.[A-Za-z]+)*\s*\(/
 const current = []
 for (const file of files.sort()) {
   const relative = path.relative(reference, file)
