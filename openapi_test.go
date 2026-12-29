@@ -6,33 +6,20 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/getkin/kin-openapi/openapi3"
 )
 
 func TestGenerateCommandsFromOpenAPI(t *testing.T) {
-	spec := &openapi3.T{
-		OpenAPI: "3.0.0",
-		Paths: openapi3.NewPaths(openapi3.WithPath("/users/{id}", &openapi3.PathItem{
-			Get: &openapi3.Operation{
-				OperationID: "get user",
-				Summary:     "Get user",
-				Parameters: openapi3.Parameters{
-					&openapi3.ParameterRef{Value: &openapi3.Parameter{
-						Name:     "id",
-						In:       "path",
-						Required: true,
-						Schema:   &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"string"}}},
-					}},
-					&openapi3.ParameterRef{Value: &openapi3.Parameter{
-						Name:   "active",
-						In:     "query",
-						Schema: &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"boolean"}}},
-					}},
-				},
-			},
-		})),
-	}
+	spec := mustParseOpenAPI(t, `
+openapi: 3.0.0
+paths:
+  /users/{id}:
+    get:
+      operationId: get user
+      summary: Get user
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: active, in: query, schema: {type: boolean}}
+`)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"path":"` + r.URL.Path + `","query":"` + r.URL.RawQuery + `"}`))
 	})
@@ -60,7 +47,7 @@ func TestGenerateCommandsFromOpenAPI(t *testing.T) {
 }
 
 func TestOpenAPIIntegrationParity(t *testing.T) {
-	spec := parityOpenAPISpec()
+	spec := parityOpenAPISpec(t)
 	handler := parityOpenAPIHandler()
 
 	t.Run("generates command entries from spec", func(t *testing.T) {
@@ -151,12 +138,12 @@ func TestOpenAPIIntegrationParity(t *testing.T) {
 			w.WriteHeader(http.StatusLocked)
 			_ = json.NewEncoder(w).Encode(map[string]any{"error": "resource locked"})
 		})
-		commands, err := GenerateCommands(&openapi3.T{
-			OpenAPI: "3.0.0",
-			Paths: openapi3.NewPaths(openapi3.WithPath("/locked", &openapi3.PathItem{
-				Get: &openapi3.Operation{OperationID: "locked", Summary: "Locked"},
-			})),
-		}, errorHandler, OpenAPIOptions{})
+		commands, err := GenerateCommands(mustParseOpenAPI(t, `
+openapi: 3.0.0
+paths:
+  /locked:
+    get: {operationId: locked, summary: Locked}
+`), errorHandler, OpenAPIOptions{})
 		if err != nil {
 			t.Fatalf("GenerateCommands() error = %v", err)
 		}
@@ -170,25 +157,22 @@ func TestOpenAPIIntegrationParity(t *testing.T) {
 	})
 
 	t.Run("non-GET operations preserve query params outside JSON body", func(t *testing.T) {
-		spec := &openapi3.T{
-			OpenAPI: "3.0.0",
-			Paths: openapi3.NewPaths(openapi3.WithPath("/search", &openapi3.PathItem{
-				Post: &openapi3.Operation{
-					OperationID: "search",
-					Parameters: openapi3.Parameters{&openapi3.ParameterRef{Value: &openapi3.Parameter{
-						Name:   "limit",
-						In:     "query",
-						Schema: &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"number"}}},
-					}}},
-					RequestBody: &openapi3.RequestBodyRef{Value: &openapi3.RequestBody{Content: openapi3.Content{
-						"application/json": &openapi3.MediaType{Schema: &openapi3.SchemaRef{Value: &openapi3.Schema{
-							Type:       &openapi3.Types{"object"},
-							Properties: openapi3.Schemas{"name": &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"string"}}}},
-						}}},
-					}}},
-				},
-			})),
-		}
+		spec := mustParseOpenAPI(t, `
+openapi: 3.0.0
+paths:
+  /search:
+    post:
+      operationId: search
+      parameters:
+        - {name: limit, in: query, schema: {type: number}}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+`)
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -266,7 +250,7 @@ func TestOpenAPIIntegrationParity(t *testing.T) {
 	})
 }
 
-func openAPIParityCli(t *testing.T, spec *openapi3.T, handler http.Handler) *Cli {
+func openAPIParityCli(t *testing.T, spec json.Marshaler, handler http.Handler) *Cli {
 	t.Helper()
 	commands, err := GenerateCommands(spec, handler, OpenAPIOptions{})
 	if err != nil {
@@ -281,57 +265,56 @@ func openAPIParityCli(t *testing.T, spec *openapi3.T, handler http.Handler) *Cli
 	return cli
 }
 
-func parityOpenAPISpec() *openapi3.T {
-	stringSchema := func() *openapi3.SchemaRef {
-		return &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"string"}}}
+func mustParseOpenAPI(t *testing.T, document string) *OpenAPISpec {
+	t.Helper()
+	spec, err := ParseOpenAPI([]byte(document))
+	if err != nil {
+		t.Fatalf("ParseOpenAPI() error = %v", err)
 	}
-	numberSchema := func(description string) *openapi3.SchemaRef {
-		return &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"number"}, Description: description}}
-	}
-	booleanSchema := func() *openapi3.SchemaRef {
-		return &openapi3.SchemaRef{Value: &openapi3.Schema{Type: &openapi3.Types{"boolean"}}}
-	}
-	userBody := &openapi3.RequestBodyRef{Value: &openapi3.RequestBody{Content: openapi3.Content{
-		"application/json": &openapi3.MediaType{Schema: &openapi3.SchemaRef{Value: &openapi3.Schema{
-			Type: &openapi3.Types{"object"},
-			Properties: openapi3.Schemas{
-				"name":   stringSchema(),
-				"active": booleanSchema(),
-			},
-			Required: []string{"name"},
-		}}},
-	}}}
+	return spec
+}
 
-	idParam := func() *openapi3.ParameterRef {
-		return &openapi3.ParameterRef{Value: &openapi3.Parameter{Name: "id", In: "path", Required: true, Description: "User ID", Schema: stringSchema()}}
-	}
-
-	return &openapi3.T{
-		OpenAPI: "3.0.0",
-		Paths: openapi3.NewPaths(
-			openapi3.WithPath("/users", &openapi3.PathItem{
-				Get: &openapi3.Operation{
-					OperationID: "listUsers",
-					Summary:     "List users",
-					Parameters: openapi3.Parameters{&openapi3.ParameterRef{Value: &openapi3.Parameter{
-						Name:        "limit",
-						In:          "query",
-						Description: "Max results",
-						Schema:      numberSchema("Max results"),
-					}}},
-				},
-				Post: &openapi3.Operation{OperationID: "createUser", Summary: "Create a user", RequestBody: userBody},
-			}),
-			openapi3.WithPath("/users/{id}", &openapi3.PathItem{
-				Get:    &openapi3.Operation{OperationID: "getUser", Summary: "Get a user by ID", Parameters: openapi3.Parameters{idParam()}},
-				Delete: &openapi3.Operation{OperationID: "deleteUser", Summary: "Delete a user", Parameters: openapi3.Parameters{idParam()}},
-				Put:    &openapi3.Operation{OperationID: "updateUser", Summary: "Update a user", Parameters: openapi3.Parameters{idParam()}, RequestBody: userBody},
-			}),
-			openapi3.WithPath("/health", &openapi3.PathItem{
-				Get: &openapi3.Operation{OperationID: "healthCheck", Summary: "Health check"},
-			}),
-		),
-	}
+func parityOpenAPISpec(t *testing.T) *OpenAPISpec {
+	t.Helper()
+	return mustParseOpenAPI(t, `
+openapi: 3.0.0
+paths:
+  /users:
+    get:
+      operationId: listUsers
+      summary: List users
+      parameters:
+        - name: limit
+          in: query
+          description: Max results
+          schema: {type: number, description: Max results}
+    post:
+      operationId: createUser
+      summary: Create a user
+      requestBody: {$ref: "#/components/requestBodies/User"}
+  /users/{id}:
+    parameters:
+      - {name: id, in: path, required: true, description: User ID, schema: {type: string}}
+    get: {operationId: getUser, summary: Get a user by ID}
+    delete: {operationId: deleteUser, summary: Delete a user}
+    put:
+      operationId: updateUser
+      summary: Update a user
+      requestBody: {$ref: "#/components/requestBodies/User"}
+  /health:
+    get: {operationId: healthCheck, summary: Health check}
+components:
+  requestBodies:
+    User:
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name]
+            properties:
+              name: {type: string}
+              active: {type: boolean}
+`)
 }
 
 func parityOpenAPIHandler() http.Handler {
