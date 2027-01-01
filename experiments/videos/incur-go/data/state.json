@@ -1,0 +1,23 @@
+{
+ "as_of": "2026-12-25",
+ "project_sha": "05cce2a61e34c56c765b366848125ec15af0c134",
+ "upstream_sha": "771912d75155f01aaffe30095006dfd43211c8ea",
+ "ledger_sha": "f13afdd75e43925471c210017133b89d712aced5",
+ "months": ["Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+ "upstream_commits": [28, 87, 41, 7, 22, 42, 6, 4, 22, 59, 8],
+ "go_commits": [0, 0, 11, 43, 0, 0, 0, 0, 0, 0, 2],
+ "upstream_since_ledger": 170,
+ "last_go_source_change": "2026-05-03",
+ "importing_packages": {
+  "spf13/cobra": 195884,
+  "urfave/cli/v3": 4439,
+  "alecthomas/kong": 3079,
+  "smithersai/incur": 0
+ },
+ "tagged_versions": 0,
+ "upstream_npm_versions": 88,
+ "upstream_npm_latest": "0.13.0",
+ "tests_at_ledger": 939,
+ "tests_at_upstream_head": 1401,
+ "go_test": {"packages_ok": 5, "top_level_pass": 136, "subtests_pass": 540, "skipped": 2, "failed": 0}
+}

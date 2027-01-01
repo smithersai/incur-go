@@ -1,0 +1,77 @@
+WEBVTT
+
+1
+00:00:00.000 --> 00:00:03.800
+We will build one small command and let an agent use it.
+
+2
+00:00:03.800 --> 00:00:07.500
+It answers one question: is this item running low?
+
+3
+00:00:07.500 --> 00:00:11.100
+Start with a name and a description.
+
+4
+00:00:11.100 --> 00:00:14.300
+Then list the inputs. The item code, sku, is a required string.
+
+5
+00:00:14.300 --> 00:00:18.500
+The minimum is an optional integer. It is 5 unless the caller changes it.
+
+6
+00:00:18.500 --> 00:00:23.100
+The handler gets checked inputs. An unknown item returns a clear error.
+
+7
+00:00:23.100 --> 00:00:28.000
+Otherwise it returns a map, and incur turns that into output.
+
+8
+00:00:28.000 --> 00:00:33.200
+Create a module, add incur at a fixed commit, and build the program.
+
+9
+00:00:33.200 --> 00:00:37.000
+Pinning matters because the project has no tagged releases yet.
+
+10
+00:00:37.000 --> 00:00:41.400
+Ask about bolts. There are three in stock.
+
+11
+00:00:41.400 --> 00:00:46.000
+Three is below the default of five, so low is true.
+
+12
+00:00:46.000 --> 00:00:49.800
+Add --json when another program will read the answer.
+
+13
+00:00:49.800 --> 00:00:53.500
+The handler did not change. Only the output format did.
+
+14
+00:00:53.500 --> 00:00:57.900
+Now pass a word where a number belongs.
+
+15
+00:00:57.900 --> 00:01:03.000
+The reply names the problem, and the exit code is 1.
+
+16
+00:01:03.000 --> 00:01:07.200
+Started with --mcp, the same program becomes a tool server for agents.
+
+17
+00:01:07.200 --> 00:01:14.000
+The agent sends one request and gets the stock data back.
+
+18
+00:01:14.000 --> 00:01:18.600
+Three tests confirm the result. All three passed in this run.
+
+19
+00:01:18.600 --> 00:01:23.000
+Success means the right data, a refused bad value, and matching answers.

@@ -1,0 +1,28 @@
+{
+ "note": "In-process, one CPU. Includes building the request and decoding the reply. The mcp row starts a server for every call.",
+ "go": "go1.27.5",
+ "runs": 5,
+ "doors": {
+  "argv": {
+   "median_us": 41.7,
+   "min_us": 41.5,
+   "max_us": 49.8,
+   "bytes": 32958,
+   "allocs": 311
+  },
+  "http": {
+   "median_us": 19.2,
+   "min_us": 16.9,
+   "max_us": 23.6,
+   "bytes": 13300,
+   "allocs": 129
+  },
+  "mcp": {
+   "median_us": 47.4,
+   "min_us": 33.6,
+   "max_us": 51.7,
+   "bytes": 72960,
+   "allocs": 142
+  }
+ }
+}
